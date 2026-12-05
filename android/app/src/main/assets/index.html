@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>SlideCast Studio</title>
+<style>
+  :root {
+    --bg: #0c0f14; --surface: #131820; --elev: #1a212c; --input: #0f131a;
+    --border: rgba(255,255,255,0.09); --border-s: rgba(255,255,255,0.16);
+    --text: #eef1f6; --muted: #939eae; --accent: #e8a838; --accent-t: #111317;
+    --ok: #34d399; --err: #f87171; --r: 12px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: Roboto, -apple-system, sans-serif; font-size: 14px; line-height: 1.45; padding-bottom: 48px; }
+  .hidden { display: none !important; }
+  header { position: sticky; top: 0; z-index: 20; background: rgba(12,15,20,0.95); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); padding: 12px 16px; }
+  .head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+  .mark { width: 30px; height: 30px; border-radius: 7px; background: var(--accent); color: var(--accent-t); display: grid; place-items: center; font-size: 12px; font-weight: 800; }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 12px; }
+  .tab { background: var(--surface); border: 1px solid var(--border); color: var(--muted); padding: 8px 6px; border-radius: 8px; font-weight: 600; font-size: 12px; text-align: center; }
+  .tab.active { background: var(--elev); border-color: var(--accent); color: var(--text); }
+  .tab:disabled { opacity: 0.4; }
+  main { padding: 16px; max-width: 820px; margin: 0 auto; }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); padding: 16px; margin-bottom: 14px; }
+  h2 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 14px; }
+  .field { margin-bottom: 13px; }
+  .field label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #cbd3df; margin-bottom: 5px; }
+  input[type=text], input[type=password], textarea, select { width: 100%; background: var(--input); border: 1px solid var(--border); color: var(--text); border-radius: 9px; padding: 10px 12px; font-size: 14px; font-family: inherit; }
+  textarea { resize: vertical; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 14px; border-radius: 9px; border: 1px solid transparent; font-weight: 700; font-size: 13px; cursor: pointer; font-family: inherit; }
+  .btn:disabled { opacity: 0.45; }
+  .btn-p { background: var(--accent); color: var(--accent-t); width: 100%; }
+  .btn-s { background: var(--elev); border-color: var(--border-s); color: var(--text); }
+  .btn-g { background: transparent; border-color: var(--border); color: var(--muted); }
+  .btn-d { background: transparent; border-color: rgba(248,113,113,0.35); color: var(--err); }
+  .btn-sm { padding: 6px 10px; font-size: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row > .btn { flex: 1; }
+  .mono { font-family: monospace; font-size: 11.5px; color: var(--muted); }
+  .ok { color: var(--ok); } .over { color: var(--err); }
+  .bp { background: var(--input); border: 1px solid var(--border); border-radius: 9px; padding: 11px; margin-bottom: 12px; }
+  .bp-t { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent); margin-bottom: 8px; text-transform: uppercase; }
+  .preview-box { position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 9px; overflow: hidden; border: 1px solid var(--border-s); background: #090b0f; margin-bottom: 12px; }
+  .preview-box iframe { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; border: none; transform-origin: top left; pointer-events: none; }
+  .lbl-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .lbl-row input { flex: 1; padding: 8px 10px; font-size: 13px; }
+  .prog-track { width: 100%; height: 8px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin: 10px 0; }
+  .prog-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.2s; }
+  .log { background: #080a0e; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: monospace; font-size: 11px; color: #aeb8c7; max-height: 140px; overflow-y: auto; white-space: pre-wrap; }
+  video { width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: #000; border: 1px solid var(--border-s); margin-bottom: 12px; }
+  .toast { position: fixed; bottom: 18px; left: 16px; right: 16px; z-index: 60; background: var(--elev); border: 1px solid var(--border-s); color: var(--text); padding: 12px 14px; border-radius: 10px; font-size: 13px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+  .modal-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.75); display: grid; place-items: center; padding: 16px; }
+  .modal { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border-s); border-radius: var(--r); padding: 18px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="head-row">
+      <div class="brand"><div class="mark">SC</div><span>SlideCast Studio</span></div>
+      <button class="btn btn-g btn-sm" id="btn-settings">API Settings</button>
+    </div>
+    <div class="tabs">
+      <button class="tab active" id="tab-1">1. Brief / Import</button>
+      <button class="tab" id="tab-2" disabled>2. Review &amp; Tweak</button>
+      <button class="tab" id="tab-3" disabled>3. Render MP4</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- STAGE 1 -->
+    <section class="panel active" id="stage-1">
+      <div class="card">
+        <h2>Option A: Generate with Embedded Gemini</h2>
+        <p class="sub">Enter your topic and story angle. Uses your Gemini API key directly on device to create Tension-to-Flip Epiphany slides.</p>
+        <div class="field">
+          <label>Theme / Topic</label>
+          <input type="text" id="in-theme" placeholder="e.g., Why Local-First Software Wins" />
+        </div>
+        <div class="field">
+          <label>Story Angle &amp; Key Points</label>
+          <textarea id="in-story" rows="3" placeholder="Audience, hidden bottleneck, mental-model flip..."></textarea>
+        </div>
+        <div class="field">
+          <label><span>Target Duration</span><span class="mono" id="dur-lbl">5 min · ~6 slides</span></label>
+          <input type="range" id="in-dur" min="1" max="12" value="5" style="width:100%;accent-color:var(--accent);" />
+        </div>
+        <div class="row" style="margin-bottom:10px;">
+          <button class="btn btn-p" id="btn-gen">Generate with Gemini API</button>
+        </div>
+        <div class="row">
+          <button class="btn btn-s btn-sm" id="btn-sample">Load Sample Deck</button>
+          <button class="btn btn-g btn-sm hidden" id="btn-resume">Resume Saved</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Option B: Use Standalone Gemini App (No API Key)</h2>
+        <p class="sub">1) Tap <strong>Copy Epiphany Prompt</strong>, 2) paste into the Gemini app, 3) paste Gemini's JSON response below.</p>
+        <div class="row" style="margin-bottom:12px;">
+          <button class="btn btn-s" id="btn-copy-prompt">Copy Epiphany Prompt</button>
+        </div>
+        <div class="field">
+          <label>Paste JSON from Standalone Gemini</label>
+          <textarea id="in-json" rows="4" placeholder='{"deck_title": "...", "slides": [...]}'></textarea>
+        </div>
+        <button class="btn btn-p" id="btn-import-json">Import Storyboard JSON</button>
+      </div>
+    </section>
+
+    <!-- STAGE 2 -->
+    <section class="panel" id="stage-2">
+      <div class="card">
+        <div class="field">
+          <label><span>Deck Title</span><span class="mono" id="deck-stats">0 slides</span></label>
+          <input type="text" id="deck-title" />
+        </div>
+        <div class="row" style="margin-bottom:10px;">
+          <select id="theme-sel" style="flex:1;">
+            <option value="obsidian">Obsidian Studio</option>
+            <option value="slate">Editorial Slate</option>
+            <option value="ivory">Warm Ivory</option>
+            <option value="emerald">Midnight Emerald</option>
+          </select>
+          <button class="btn btn-s btn-sm" id="btn-add-slide">+ Add Slide</button>
+          <button class="btn btn-s btn-sm" id="btn-save">Save</button>
+        </div>
+        <button class="btn btn-p" id="btn-to-render">Proceed to Render MP4 &rarr;</button>
+      </div>
+      <div id="slides-list"></div>
+    </section>
+
+    <!-- STAGE 3 -->
+    <section class="panel" id="stage-3">
+      <div class="card">
+        <h2 id="r-title">Ready to Render On Device</h2>
+        <p class="sub" id="r-summary">100% offline Android TTS + 1080p WebView + Hardware MediaCodec H.264/AAC.</p>
+        <div class="field">
+          <label>On-Device Android Voice</label>
+          <select id="voice-sel"></select>
+        </div>
+        <div class="field">
+          <label><span>Crossfade</span><span class="mono" id="xf-lbl">0.45s</span></label>
+          <input type="range" id="in-xf" min="0" max="0.5" step="0.05" value="0.45" style="width:100%;accent-color:var(--accent);" />
+        </div>
+        <div class="field">
+          <label style="justify-content:flex-start;gap:8px;align-items:center;">
+            <input type="checkbox" id="in-caps" checked style="width:16px;height:16px;accent-color:var(--accent);" />
+            <span>Burn in synchronized captions</span>
+          </label>
+        </div>
+        <button class="btn btn-p" id="btn-render">Generate 1080p MP4 On Device</button>
+
+        <div id="prog-wrap" class="hidden" style="margin-top:14px;">
+          <div class="head-row"><strong id="p-stage">Starting...</strong><span class="mono" id="p-pct">0%</span></div>
+          <div class="prog-track"><div class="prog-fill" id="p-fill"></div></div>
+          <div class="log" id="p-log"></div>
+        </div>
+      </div>
+
+      <div class="card hidden" id="video-card">
+        <h2>Finished 1080p MP4</h2>
+        <p class="sub" id="v-path"></p>
+        <video id="v-player" controls playsinline></video>
+        <div class="row">
+          <button class="btn btn-p" id="btn-share">Share / Export MP4</button>
+          <button class="btn btn-s" id="btn-back-edit">Edit Slides</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SETTINGS MODAL -->
+  <div class="modal-bg hidden" id="modal-settings">
+    <div class="modal">
+      <h2>Embedded Gemini Settings</h2>
+      <p class="sub">Optional — only needed for Option A. Leave blank if you paste JSON from the standalone Gemini app.</p>
+      <div class="field">
+        <label>Gemini API Key</label>
+        <input type="password" id="set-key" placeholder="AIza..." />
+      </div>
+      <div class="field">
+        <label>Model</label>
+        <input type="text" id="set-model" value="gemini-3.5-flash" />
+      </div>
+      <div class="row">
+        <button class="btn btn-p" id="btn-save-set">Save</button>
+        <button class="btn btn-g" id="btn-close-set">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+<script>
+(() => {
+  const LAYOUTS = ['title','before-after-flip','threshold-radar','conductor-network','value-inversion','action-roadmap'];
+  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', logs: [] };
+  const $ = (id) => document.getElementById(id);
+  const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
+  const fmtSec = (sec) => { const t = Math.round(sec); const m = Math.floor(t/60); return m ? `${m}m ${t%60}s` : `${t}s`; };
+  const esc = (s) => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+  function toast(msg) {
+    const el = $('toast'); el.textContent = msg; el.classList.remove('hidden');
+    clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), 3400);
+  }
+
+  function setStage(n) {
+    [1,2,3].forEach(i => {
+      $(`stage-${i}`).classList.toggle('active', i === n);
+      $(`tab-${i}`).classList.toggle('active', i === n);
+    });
+    const has = Boolean(state.plan && state.plan.slides && state.plan.slides.length);
+    $('tab-2').disabled = !has; $('tab-3').disabled = !has;
+    if (n === 2 && has) renderStage2();
+    if (n === 3 && has) renderStage3();
+    window.scrollTo(0, 0);
+  }
+
+  window.__onNativeEvent = (raw) => {
+    const ev = JSON.parse(raw);
+    const d = ev.data || {};
+    if (ev.type === 'init') {
+      state.sample = d.sample_deck;
+      $('set-key').value = d.api_key || '';
+      $('set-model').value = d.model || 'gemini-3.5-flash';
+      $('voice-sel').innerHTML = (d.voices || []).map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('');
+      if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
+    } else if (ev.type === 'generate_result') {
+      $('btn-gen').disabled = false; $('btn-gen').textContent = 'Generate with Gemini API';
+      if (d.ok) { state.plan = d.plan; setStage(2); toast(`Generated ${d.plan.slides.length} epiphany slides!`); }
+      else { toast(d.error || 'Generation failed.'); }
+    } else if (ev.type === 'regen_result') {
+      if (d.ok && state.plan) { state.plan.slides[d.index] = d.slide; renderStage2(); toast(`Slide ${d.index+1} regenerated.`); }
+      else { renderStage2(); toast(d.error || 'Regeneration failed.'); }
+    } else if (ev.type === 'render_progress') {
+      $('p-stage').textContent = d.stage;
+      $('p-pct').textContent = `${d.percent}%`;
+      $('p-fill').style.width = `${d.percent}%`;
+      state.logs.push(d.message);
+      $('p-log').textContent = state.logs.slice(-20).join('\n');
+      $('p-log').scrollTop = $('p-log').scrollHeight;
+    } else if (ev.type === 'render_complete') {
+      $('btn-render').disabled = false; $('btn-render').textContent = 'Generate 1080p MP4 On Device';
+      if (d.ok) {
+        $('p-stage').textContent = 'Completed!'; $('p-pct').textContent = '100%'; $('p-fill').style.width = '100%';
+        $('video-card').classList.remove('hidden');
+        $('v-path').textContent = `Saved to ${d.saved_path} (${fmtSec(d.duration_sec)})`;
+        $('v-player').src = `${d.video_url}?t=${Date.now()}`;
+        $('v-player').load();
+        toast('1080p MP4 rendered and saved to Movies/SlideCastStudio!');
+      } else {
+        toast(d.error || 'Render failed.');
+      }
+    }
+  };
+
+  function updateStats() {
+    if (!state.plan) return;
+    const w = state.plan.slides.reduce((a,s) => a + words(s.narration_script), 0);
+    $('deck-stats').textContent = `${state.plan.slides.length} slides · ${w}w · ~${fmtSec((w/140)*60)}`;
+  }
+
+  function refreshPreview(idx) {
+    const outer = $(`po-${idx}`), iframe = $(`pi-${idx}`);
+    if (!outer || !iframe || !state.plan) return;
+    const s = { ...state.plan.slides[idx], slide_number: idx + 1 };
+    iframe.srcdoc = AndroidStudio.renderSlidePreviewHtml(JSON.stringify(s), state.plan.deck_title, state.plan.slides.length, state.theme);
+    const w = outer.clientWidth;
+    if (w > 0) iframe.style.transform = `scale(${w / 1920})`;
+  }
+
+  function renderStage2() {
+    $('deck-title').value = state.plan.deck_title;
+    $('theme-sel').value = state.theme;
+    updateStats();
+    const list = $('slides-list');
+    list.innerHTML = '';
+
+    state.plan.slides.forEach((s, idx) => {
+      s.slide_number = idx + 1;
+      if (!Array.isArray(s.screen_visual_elements)) s.screen_visual_elements = [];
+      const hw = words(s.screen_headline), sw = words(s.narration_script);
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="head-row" style="margin-bottom:10px;">
+          <strong style="color:var(--accent);font-size:12px;">SLIDE ${String(idx+1).padStart(2,'0')} · TENSION-TO-FLIP</strong>
+          <button class="btn btn-d btn-sm" data-act="del" ${state.plan.slides.length<=1?'disabled':''}>Delete</button>
+        </div>
+        <div class="preview-box" id="po-${idx}"><iframe id="pi-${idx}" sandbox="allow-same-origin"></iframe></div>
+        <div class="field"><label>Concept Title</label><input type="text" data-f="title" value="${esc(s.title)}" /></div>
+        <div class="field"><label>Epiphany Layout</label>
+          <select data-f="layout_type">${LAYOUTS.map(l=>`<option value="${l}" ${s.layout_type===l?'selected':''}>${l}</option>`).join('')}</select>
+        </div>
+        <div class="field">
+          <label><span>On-Screen Headline (Max 8w)</span><span class="mono ${hw<=8?'ok':'over'}" data-r="hm">${hw}/8w</span></label>
+          <input type="text" data-f="screen_headline" value="${esc(s.screen_headline)}" />
+        </div>
+        <div class="bp">
+          <div class="bp-t">4-Step Tension-to-Flip Blueprint</div>
+          <div class="field"><label>1. Familiar Anchor</label><textarea rows="2" data-f="familiar_anchor">${esc(s.familiar_anchor)}</textarea></div>
+          <div class="field"><label>2. Cognitive Tension</label><textarea rows="2" data-f="cognitive_tension">${esc(s.cognitive_tension)}</textarea></div>
+          <div class="field" style="margin-bottom:0;"><label>3. Visual Reframe</label><textarea rows="2" data-f="visual_reframe">${esc(s.visual_reframe)}</textarea></div>
+        </div>
+        <div class="field">
+          <label><span>Visual Labels (Max 3 · &lt;6w)</span><button class="btn btn-g btn-sm" data-act="add-l" ${s.screen_visual_elements.length>=3?'disabled':''}>+ Label</button></label>
+          <div data-r="lbls"></div>
+        </div>
+        <div class="field">
+          <label><span>4. Narration Script (~115w)</span><span class="mono" data-r="sm">${sw}w · ~${fmtSec((sw/140)*60)}</span></label>
+          <textarea rows="4" data-f="narration_script">${esc(s.narration_script)}</textarea>
+        </div>
+        <div class="row">
+          <input type="text" data-r="note" placeholder="Optional regen tweak..." style="flex:2;" />
+          <button class="btn btn-s btn-sm" data-act="regen" style="flex:1;">Regenerate</button>
+        </div>
+      `;
+
+      const lblWrap = card.querySelector('[data-r="lbls"]');
+      const addBtn = card.querySelector('[data-act="add-l"]');
+      function drawLabels() {
+        lblWrap.innerHTML = '';
+        addBtn.disabled = s.screen_visual_elements.length >= 3;
+        s.screen_visual_elements.forEach((txt, li) => {
+          const r = document.createElement('div'); r.className = 'lbl-row';
+          r.innerHTML = `<input type="text" value="${esc(txt)}" /><button class="btn btn-g btn-sm">&times;</button>`;
+          r.querySelector('input').oninput = (e) => { s.screen_visual_elements[li] = e.target.value; refreshPreview(idx); };
+          r.querySelector('button').onclick = () => { s.screen_visual_elements.splice(li,1); drawLabels(); refreshPreview(idx); };
+          lblWrap.appendChild(r);
+        });
+      }
+      drawLabels();
+
+      ['title','familiar_anchor','cognitive_tension','visual_reframe'].forEach(f => {
+        card.querySelector(`[data-f="${f}"]`).oninput = (e) => { s[f] = e.target.value; refreshPreview(idx); };
+      });
+      card.querySelector('[data-f="screen_headline"]').oninput = (e) => {
+        s.screen_headline = e.target.value;
+        const c = words(s.screen_headline);
+        const hm = card.querySelector('[data-r="hm"]');
+        hm.textContent = `${c}/8w`; hm.className = `mono ${c<=8?'ok':'over'}`;
+        refreshPreview(idx);
+      };
+      card.querySelector('[data-f="layout_type"]').onchange = (e) => { s.layout_type = e.target.value; refreshPreview(idx); };
+      card.querySelector('[data-f="narration_script"]').oninput = (e) => {
+        s.narration_script = e.target.value;
+        const c = words(s.narration_script);
+        card.querySelector('[data-r="sm"]').textContent = `${c}w · ~${fmtSec((c/140)*60)}`;
+        updateStats();
+      };
+      addBtn.onclick = () => { if (s.screen_visual_elements.length < 3) { s.screen_visual_elements.push('Concise Label'); drawLabels(); refreshPreview(idx); } };
+      card.querySelector('[data-act="del"]').onclick = () => { if (state.plan.slides.length > 1) { state.plan.slides.splice(idx,1); renderStage2(); } };
+      card.querySelector('[data-act="regen"]').onclick = (e) => {
+        e.target.disabled = true; e.target.textContent = 'Working...';
+        AndroidStudio.regenerateSlide(idx, state.plan.deck_title, JSON.stringify(s), card.querySelector('[data-r="note"]').value);
+      };
+
+      list.appendChild(card);
+      setTimeout(() => refreshPreview(idx), 30);
+    });
+  }
+
+  function renderStage3() {
+    const w = state.plan.slides.reduce((a,s) => a + words(s.narration_script), 0);
+    $('r-title').textContent = state.plan.deck_title;
+    $('r-summary').textContent = `${state.plan.slides.length} slides · ${w} words · Est. ~${fmtSec((w/140)*60)} · 100% On-Device`;
+  }
+
+  // Bindings
+  [1,2,3].forEach(n => $(`tab-${n}`).onclick = () => setStage(n));
+  $('in-dur').oninput = () => { const m = Number($('in-dur').value); $('dur-lbl').textContent = `${m} min · ~${Math.max(3,Math.round((m*140)/115))} slides`; };
+  $('in-xf').oninput = () => { $('xf-lbl').textContent = `${Number($('in-xf').value).toFixed(2)}s`; };
+  $('deck-title').oninput = (e) => { if (state.plan) { state.plan.deck_title = e.target.value; state.plan.slides.forEach((_,i)=>refreshPreview(i)); } };
+  $('theme-sel').onchange = (e) => { state.theme = e.target.value; if (state.plan) state.plan.slides.forEach((_,i)=>refreshPreview(i)); };
+
+  $('btn-sample').onclick = () => { state.plan = JSON.parse(JSON.stringify(state.sample)); setStage(2); toast('Loaded sample Epiphany deck!'); };
+  $('btn-resume').onclick = () => {
+    const raw = AndroidStudio.getSavedDeck();
+    if (!raw) return;
+    const d = JSON.parse(raw); state.plan = d.plan; state.theme = d.slide_theme || 'obsidian'; setStage(2); toast('Resumed saved deck.');
+  };
+  $('btn-gen').onclick = () => {
+    const t = $('in-theme').value.trim(), s = $('in-story').value.trim();
+    if (!t || !s) return toast('Enter a theme and story angle first.');
+    $('btn-gen').disabled = true; $('btn-gen').textContent = 'Generating with Gemini...';
+    AndroidStudio.generateWithGemini(t, s, Number($('in-dur').value));
+  };
+  $('btn-copy-prompt').onclick = () => {
+    const t = $('in-theme').value.trim() || 'Your Topic Here';
+    const s = $('in-story').value.trim() || 'Key points and audience angle';
+    AndroidStudio.copyStandalonePrompt(t, s, Number($('in-dur').value));
+    toast('Prompt copied! Paste into the Gemini app, then paste its JSON back here.');
+  };
+  $('btn-import-json').onclick = () => {
+    const raw = $('in-json').value.trim();
+    if (!raw) return toast('Paste JSON from Gemini first.');
+    const res = JSON.parse(AndroidStudio.parseImportedJson(raw));
+    if (res.ok) { state.plan = res.plan; setStage(2); toast(`Imported ${res.plan.slides.length} slides!`); }
+    else { toast(res.error); }
+  };
+  $('btn-add-slide').onclick = () => {
+    const n = state.plan.slides.length + 1;
+    state.plan.slides.push({
+      slide_number: n, title: `Mental Shift ${n}`, layout_type: 'before-after-flip',
+      familiar_anchor: 'Everyday habit viewers assume is normal.',
+      cognitive_tension: 'Hidden bottleneck or contradiction in that habit.',
+      visual_reframe: 'Single stark metaphor that flips their mental model.',
+      screen_headline: 'Flip the Default Mental Model',
+      screen_visual_elements: ['Spot Friction','Invert Assumption','Unlock Leverage'],
+      narration_script: 'Start in the familiar habit, build tension around why it breaks, then deliver the aha flip.'
+    });
+    renderStage2();
+  };
+  $('btn-save').onclick = () => {
+    AndroidStudio.saveDeck(JSON.stringify(state.plan), $('voice-sel').value || 'default', state.theme);
+    toast('Saved deck on device.');
+  };
+  $('btn-to-render').onclick = () => setStage(3);
+  $('btn-back-edit').onclick = () => setStage(2);
+  $('btn-render').onclick = () => {
+    state.logs = [];
+    $('prog-wrap').classList.remove('hidden');
+    $('btn-render').disabled = true; $('btn-render').textContent = 'Rendering On Device...';
+    AndroidStudio.startOnDeviceRender(
+      JSON.stringify(state.plan),
+      $('voice-sel').value || 'default',
+      state.theme,
+      $('in-caps').checked,
+      Number($('in-xf').value)
+    );
+  };
+  $('btn-share').onclick = () => AndroidStudio.shareLatestVideo();
+
+  $('btn-settings').onclick = () => $('modal-settings').classList.remove('hidden');
+  $('btn-close-set').onclick = () => $('modal-settings').classList.add('hidden');
+  $('btn-save-set').onclick = () => {
+    AndroidStudio.saveSettings($('set-key').value, $('set-model').value);
+    $('modal-settings').classList.add('hidden');
+    toast('API settings saved.');
+  };
+
+  AndroidStudio.loadInitAsync();
+})();
+</script>
+</body>
+</html>

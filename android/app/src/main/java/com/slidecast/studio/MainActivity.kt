@@ -1,0 +1,330 @@
+package com.slidecast.studio
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
+import androidx.webkit.WebViewAssetLoader
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var ttsEngine: AndroidTtsEngine
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var latestMp4File: File? = null
+
+    private val prefs by lazy { getSharedPreferences("slidecast_prefs", Context.MODE_PRIVATE) }
+    private val rendersDir by lazy { File(cacheDir, "renders").apply { mkdirs() } }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        ttsEngine = AndroidTtsEngine(this)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/renders/", WebViewAssetLoader.InternalStoragePathHandler(this, rendersDir))
+            .build()
+
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            setBackgroundColor(0xFF0C0F14.toInt())
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+            }
+            addJavascriptInterface(StudioBridge(), "AndroidStudio")
+        }
+
+        setContentView(webView)
+        webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        scope.cancel()
+        ttsEngine.shutdown()
+    }
+
+    private fun emitJsEvent(eventType: String, payload: JSONObject) {
+        val wrapped = JSONObject().apply {
+            put("type", eventType)
+            put("data", payload)
+        }
+        val js = "window.__onNativeEvent && window.__onNativeEvent(${JSONObject.quote(wrapped.toString())});"
+        runOnUiThread {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun saveMp4ToGallery(mp4File: File, displayName: String): String? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SlideCastStudio")
+                }
+                val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return null
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    mp4File.inputStream().use { it.copyTo(out) }
+                }
+                "Movies/SlideCastStudio/$displayName"
+            } else {
+                mp4File.absolutePath
+            }
+        }.getOrNull()
+    }
+
+    inner class StudioBridge {
+
+        @JavascriptInterface
+        fun loadInitAsync() {
+            scope.launch {
+                val voices = ttsEngine.listVoicesJson()
+                val savedDeck = prefs.getString("saved_deck", null)
+                val payload = JSONObject().apply {
+                    put("voices", voices)
+                    put("sample_deck", PresentationPlan.SAMPLE_DECK.toJson())
+                    put("api_key", prefs.getString("gemini_api_key", ""))
+                    put("model", prefs.getString("gemini_model", "gemini-3.5-flash"))
+                    put("has_saved_deck", !savedDeck.isNullOrBlank())
+                }
+                emitJsEvent("init", payload)
+            }
+        }
+
+        @JavascriptInterface
+        fun saveSettings(apiKey: String, model: String) {
+            prefs.edit()
+                .putString("gemini_api_key", apiKey.trim())
+                .putString("gemini_model", model.trim().ifBlank { "gemini-3.5-flash" })
+                .apply()
+        }
+
+        @JavascriptInterface
+        fun saveDeck(planJson: String, voice: String, slideTheme: String) {
+            val wrapper = JSONObject().apply {
+                put("plan", JSONObject(planJson))
+                put("voice", voice)
+                put("slide_theme", slideTheme)
+            }
+            prefs.edit().putString("saved_deck", wrapper.toString()).apply()
+        }
+
+        @JavascriptInterface
+        fun getSavedDeck(): String = prefs.getString("saved_deck", "") ?: ""
+
+        @JavascriptInterface
+        fun copyStandalonePrompt(theme: String, storyAngle: String, durationMinutes: Double): String {
+            val prompt = GeminiClient.buildStandalonePrompt(theme, storyAngle, durationMinutes)
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("SlideCast Epiphany Prompt", prompt))
+            return prompt
+        }
+
+        @JavascriptInterface
+        fun parseImportedJson(rawJson: String): String {
+            return try {
+                val plan = PresentationPlan.parseJson(rawJson)
+                JSONObject().apply {
+                    put("ok", true)
+                    put("plan", plan.toJson())
+                }.toString()
+            } catch (e: Exception) {
+                JSONObject().apply {
+                    put("ok", false)
+                    put("error", e.message ?: "Invalid JSON format.")
+                }.toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun renderSlidePreviewHtml(
+            slideJson: String,
+            deckTitle: String,
+            totalSlides: Int,
+            slideTheme: String
+        ): String {
+            return runCatching {
+                val slide = EpiphanySlide.fromJson(JSONObject(slideJson), 1)
+                SlideHtmlBuilder.renderHtml(slide, deckTitle, totalSlides, slideTheme)
+            }.getOrDefault("<html><body style='background:#0d1015;color:#fff;padding:40px'>Preview error</body></html>")
+        }
+
+        @JavascriptInterface
+        fun generateWithGemini(theme: String, storyAngle: String, durationMinutes: Double) {
+            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            val model = prefs.getString("gemini_model", "gemini-3.5-flash") ?: "gemini-3.5-flash"
+            scope.launch {
+                try {
+                    val plan = GeminiClient.generatePlan(apiKey, model, theme, storyAngle, durationMinutes)
+                    emitJsEvent("generate_result", JSONObject().apply {
+                        put("ok", true)
+                        put("plan", plan.toJson())
+                    })
+                } catch (e: Exception) {
+                    emitJsEvent("generate_result", JSONObject().apply {
+                        put("ok", false)
+                        put("error", e.message ?: "Gemini generation failed.")
+                    })
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun regenerateSlide(slideIndex: Int, deckTitle: String, slideJson: String, instructions: String) {
+            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            val model = prefs.getString("gemini_model", "gemini-3.5-flash") ?: "gemini-3.5-flash"
+            scope.launch {
+                try {
+                    val current = EpiphanySlide.fromJson(JSONObject(slideJson), slideIndex + 1)
+                    val updated = GeminiClient.regenerateSlide(apiKey, model, deckTitle, current, instructions)
+                    emitJsEvent("regen_result", JSONObject().apply {
+                        put("ok", true)
+                        put("index", slideIndex)
+                        put("slide", updated.toJson())
+                    })
+                } catch (e: Exception) {
+                    emitJsEvent("regen_result", JSONObject().apply {
+                        put("ok", false)
+                        put("index", slideIndex)
+                        put("error", e.message ?: "Regeneration failed.")
+                    })
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun startOnDeviceRender(
+            planJson: String,
+            voiceId: String,
+            slideTheme: String,
+            burnCaptions: Boolean,
+            crossfadeSec: Double
+        ) {
+            scope.launch {
+                val jobId = UUID.randomUUID().toString().take(8)
+                val workDir = File(cacheDir, "work_$jobId").apply { mkdirs() }
+                val outMp4 = File(rendersDir, "slidecast_$jobId.mp4")
+
+                fun progress(pct: Int, stage: String, msg: String) {
+                    emitJsEvent("render_progress", JSONObject().apply {
+                        put("percent", pct)
+                        put("stage", stage)
+                        put("message", msg)
+                    })
+                }
+
+                try {
+                    val plan = PresentationPlan.parseJson(planJson)
+                    val slides = plan.slides
+                    val total = slides.size
+
+                    // 1. On-device Android TTS synthesis
+                    progress(5, "On-Device TTS", "Synthesizing narration for $total slides...")
+                    val audioClips = mutableListOf<SynthesizedAudio>()
+                    for ((idx, slide) in slides.withIndex()) {
+                        val wavFile = File(workDir, "slide_${idx + 1}.wav")
+                        val clip = ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
+                        audioClips.add(clip)
+                        val pct = 5 + ((idx + 1) * 30 / total)
+                        progress(pct, "On-Device TTS", "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
+                    }
+
+                    // 2. Capture 1920x1080 Bitmaps via offscreen WebView
+                    progress(36, "Slide Capture", "Capturing crisp 1920x1080 slides...")
+                    val bitmaps = OffscreenSlideCapturer.captureSlideBitmaps(
+                        context = this@MainActivity,
+                        slides = slides,
+                        deckTitle = plan.deckTitle,
+                        slideTheme = slideTheme
+                    ) { done, count ->
+                        val pct = 36 + (done * 18 / count)
+                        progress(pct, "Slide Capture", "Captured 1080p frame $done/$count")
+                    }
+
+                    // 3. Hardware MediaCodec H.264 + AAC MP4 assembly
+                    val totalDur = try {
+                        MediaCodecVideoAssembler.assembleMp4(
+                            slideBitmaps = bitmaps,
+                            audioClips = audioClips,
+                            workDir = workDir,
+                            outputMp4 = outMp4,
+                            burnCaptions = burnCaptions,
+                            crossfadeSec = crossfadeSec
+                        ) { pct, msg ->
+                            progress(pct, "MediaCodec Mastering", msg)
+                        }
+                    } finally {
+                        bitmaps.forEach { it.recycle() }
+                    }
+
+                    latestMp4File = outMp4
+                    val galleryPath = saveMp4ToGallery(outMp4, "SlideCast_$jobId.mp4")
+                    workDir.deleteRecursively()
+
+                    emitJsEvent("render_complete", JSONObject().apply {
+                        put("ok", true)
+                        put("video_url", "https://appassets.androidplatform.net/renders/${outMp4.name}")
+                        put("duration_sec", totalDur)
+                        put("saved_path", galleryPath ?: outMp4.name)
+                    })
+                } catch (e: Exception) {
+                    workDir.deleteRecursively()
+                    emitJsEvent("render_complete", JSONObject().apply {
+                        put("ok", false)
+                        put("error", e.message ?: "On-device render failed.")
+                    })
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun shareLatestVideo() {
+            val file = latestMp4File ?: return
+            if (!file.exists()) return
+            runOnUiThread {
+                val uri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "${applicationContext.packageName}.fileprovider",
+                    file
+                )
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "video/mp4"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, "Share Presentation Video"))
+            }
+        }
+    }
+}

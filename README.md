@@ -67,3 +67,26 @@ Open `http://127.0.0.1:8000` in your browser.
 | `POST` | `/api/render` | Starts an async MP4 render job and returns `job_id` |
 | `GET` | `/api/render/{job_id}/events` | SSE stream of live render progress and logs |
 | `GET` | `/api/videos/{job_id}.mp4` | Streams (or downloads with `?download=1`) the rendered MP4 |
+
+## Android APK (100% On-Device)
+
+The `android/` folder contains a standalone Kotlin Android app (`com.slidecast.studio`) that renders 1920×1080 MP4 presentation videos **completely on-device** with zero server required:
+
+- **Two Storyboard Input Modes**:
+  1. **Embedded Gemini API**: Save your `GEMINI_API_KEY` in Settings and generate `EpiphanySlide` decks directly inside the app.
+  2. **Standalone Gemini App (Zero API Key)**: Tap **Copy Epiphany Prompt**, paste it into the standalone Gemini app/web, and paste the JSON response back into **Import Storyboard JSON**.
+- **On-Device Mastering Pipeline**:
+  - **Voiceover**: Native Android `TextToSpeech.synthesizeToFile()` (free, offline device neural voices)
+  - **1080p Slides**: Offscreen Android `WebView` capturing all 6 Epiphany HTML/CSS layouts at 1920×1080
+  - **Video Mastering**: Hardware-accelerated `MediaCodec` (H.264 + AAC) + `EGL14` exact-PTS timestamps + `MediaMuxer`, with smooth crossfades and burned-in captions, saved directly to `Movies/SlideCastStudio/` with native Android Share.
+
+### Build the APK
+
+```bash
+cd android
+gradle assembleDebug --no-daemon
+# Output: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Or download the latest pre-built `SlideCastStudio-APK` artifact from the repository's **GitHub Actions** tab.
+

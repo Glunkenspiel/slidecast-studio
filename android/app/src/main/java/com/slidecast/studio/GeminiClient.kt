@@ -1,0 +1,218 @@
+package com.slidecast.studio
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+object GeminiClient {
+
+    private const val SYSTEM_INSTRUCTION = """You are a master instructional designer and executive presentation director specializing in representational change ("epiphany" learning).
+NEVER write flat informational summaries. Every slide MUST follow the 4-Step Tension-to-Flip Framework:
+1. familiar_anchor: The everyday habit/belief the viewer thinks is normal.
+2. cognitive_tension: The hidden bottleneck, flaw, or contradiction in that habit.
+3. visual_reframe: The single stark metaphor or contrast that flips their mental model.
+4. On-screen minimalism + Tension-to-Flip narration:
+   - screen_headline: MAX 8 WORDS displayed prominently on the slide.
+   - screen_visual_elements: MAX 3 ultra-concise visual labels (UNDER 6 WORDS EACH).
+   - narration_script: ~115 words of conversational spoken prose (no markdown, no bullets, no stage directions) that builds tension first, then delivers the "aha" flip.
+
+Allowed layout_type values: "title", "before-after-flip", "threshold-radar", "conductor-network", "value-inversion", "action-roadmap".
+Always start slide 1 with "title" and end with "action-roadmap"."""
+
+    fun buildStandalonePrompt(theme: String, storyAngle: String, durationMinutes: Double): String {
+        val totalWords = (durationMinutes * 140).roundToInt()
+        val targetSlides = (totalWords / 115.0).roundToInt().coerceIn(3, 12)
+        return """
+Return ONLY valid raw JSON (no commentary outside the JSON block) matching this exact schema:
+{
+  "deck_title": "string",
+  "slides": [
+    {
+      "slide_number": 1,
+      "title": "short concept title",
+      "layout_type": "title | before-after-flip | threshold-radar | conductor-network | value-inversion | action-roadmap",
+      "familiar_anchor": "Step 1: everyday habit/belief the viewer thinks is normal",
+      "cognitive_tension": "Step 2: hidden bottleneck, flaw, or contradiction",
+      "visual_reframe": "Step 3: single stark metaphor or contrast that flips their mental model",
+      "screen_headline": "Max 8 words displayed prominently",
+      "screen_visual_elements": ["Under 6 words", "Under 6 words", "Under 6 words"],
+      "narration_script": "~115 words spoken prose building tension first, then delivering the aha flip (no markdown)"
+    }
+  ]
+}
+
+Brief:
+- Theme / Topic: $theme
+- Story Angle & Key Points: $storyAngle
+- Target Duration: ${"%.1f".format(durationMinutes)} minutes (~$targetSlides slides, ~$totalWords spoken words total at 140 WPM).
+- Slide 1 must use layout_type "title"; final slide must use "action-roadmap".
+        """.trimIndent()
+    }
+
+    private fun slideSchemaJson(): JSONObject = JSONObject().apply {
+        put("type", "OBJECT")
+        put("properties", JSONObject().apply {
+            put("slide_number", JSONObject().put("type", "INTEGER"))
+            put("title", JSONObject().put("type", "STRING"))
+            put("layout_type", JSONObject().apply {
+                put("type", "STRING")
+                put("enum", JSONArray(listOf(
+                    "title",
+                    "before-after-flip",
+                    "threshold-radar",
+                    "conductor-network",
+                    "value-inversion",
+                    "action-roadmap"
+                )))
+            })
+            put("familiar_anchor", JSONObject().put("type", "STRING"))
+            put("cognitive_tension", JSONObject().put("type", "STRING"))
+            put("visual_reframe", JSONObject().put("type", "STRING"))
+            put("screen_headline", JSONObject().put("type", "STRING"))
+            put("screen_visual_elements", JSONObject().apply {
+                put("type", "ARRAY")
+                put("items", JSONObject().put("type", "STRING"))
+            })
+            put("narration_script", JSONObject().put("type", "STRING"))
+        })
+        put("required", JSONArray(listOf(
+            "slide_number",
+            "title",
+            "layout_type",
+            "familiar_anchor",
+            "cognitive_tension",
+            "visual_reframe",
+            "screen_headline",
+            "screen_visual_elements",
+            "narration_script"
+        )))
+    }
+
+    private fun planSchemaJson(): JSONObject = JSONObject().apply {
+        put("type", "OBJECT")
+        put("properties", JSONObject().apply {
+            put("deck_title", JSONObject().put("type", "STRING"))
+            put("slides", JSONObject().apply {
+                put("type", "ARRAY")
+                put("items", slideSchemaJson())
+            })
+        })
+        put("required", JSONArray(listOf("deck_title", "slides")))
+    }
+
+    suspend fun generatePlan(
+        apiKey: String,
+        model: String,
+        theme: String,
+        storyAngle: String,
+        durationMinutes: Double
+    ): PresentationPlan = withContext(Dispatchers.IO) {
+        require(apiKey.isNotBlank()) { "Please enter your Gemini API Key in Settings, or use Copy Prompt + Paste JSON with the standalone Gemini app." }
+
+        val targetWords = (durationMinutes * 140).roundToInt()
+        val targetSlides = (targetWords / 115.0).roundToInt().coerceIn(3, 14)
+        val wordsPerSlide = floor(targetWords.toDouble() / targetSlides).toInt().coerceIn(90, 135)
+
+        val userPrompt = """
+Engineer a Tension-to-Flip epiphany presentation deck.
+Theme / Topic: $theme
+Story Angle & Key Points: $storyAngle
+Target Duration: ${"%.1f".format(durationMinutes)} minutes (~$targetWords words at 140 WPM).
+Target Slide Count: $targetSlides slides (numbered 1 to $targetSlides).
+Target Narration Length: ~$wordsPerSlide words per slide.
+Constraints:
+- screen_headline MUST be 8 words or fewer.
+- screen_visual_elements MUST have at most 3 items, each under 6 words.
+- Every narration_script must build cognitive tension first, then deliver the "aha" flip.
+        """.trimIndent()
+
+        val text = callGeminiApi(apiKey, model.ifBlank { "gemini-3.5-flash" }, userPrompt, planSchemaJson(), 0.75)
+        PresentationPlan.parseJson(text)
+    }
+
+    suspend fun regenerateSlide(
+        apiKey: String,
+        model: String,
+        deckTitle: String,
+        slide: EpiphanySlide,
+        instructions: String
+    ): EpiphanySlide = withContext(Dispatchers.IO) {
+        require(apiKey.isNotBlank()) { "Please enter your Gemini API Key in Settings to regenerate a single slide." }
+
+        val userPrompt = """
+Deck Title: $deckTitle
+Current Slide #${slide.slideNumber} to sharpen:
+${slide.toJson().toString(2)}
+
+User Instructions: ${instructions.ifBlank { "Sharpen the cognitive tension and make the visual reframe hit harder while keeping screen_headline <= 8 words, max 3 labels under 6 words each, and ~115 words of tension-to-flip narration." }}
+Keep slide_number = ${slide.slideNumber}.
+        """.trimIndent()
+
+        val text = callGeminiApi(apiKey, model.ifBlank { "gemini-3.5-flash" }, userPrompt, slideSchemaJson(), 0.8)
+        val parsed = JSONObject(PresentationPlan.stripCodeFences(text))
+        EpiphanySlide.fromJson(parsed, slide.slideNumber).copy(slideNumber = slide.slideNumber)
+    }
+
+    private fun callGeminiApi(
+        apiKey: String,
+        model: String,
+        userPrompt: String,
+        schema: JSONObject,
+        temperature: Double
+    ): String {
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val body = JSONObject().apply {
+            put("systemInstruction", JSONObject().apply {
+                put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION)))
+            })
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("temperature", temperature)
+                put("responseMimeType", "application/json")
+                put("responseSchema", schema)
+            })
+        }
+
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 90_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        if (code !in 200..299) {
+            val errMsg = runCatching {
+                JSONObject(responseText).getJSONObject("error").getString("message")
+            }.getOrDefault("HTTP $code: $responseText")
+            throw RuntimeException("Gemini API error: $errMsg")
+        }
+
+        val root = JSONObject(responseText)
+        return root
+            .getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
+    }
+}

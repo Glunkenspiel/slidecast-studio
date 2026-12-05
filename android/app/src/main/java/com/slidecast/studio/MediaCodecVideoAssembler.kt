@@ -95,7 +95,10 @@ object MediaCodecVideoAssembler {
         // 2. Encode AAC audio track to temp file
         onProgress(64, "Encoding AAC narration track...")
         val tempAudio = File(workDir, "audio_only.m4a")
-        encodeAacAudio(fullPcm, sampleRate, channels, tempAudio)
+        encodeAacAudio(fullPcm, sampleRate, channels, tempAudio) { ratio ->
+            val pct = 64 + (ratio * 7).roundToInt()
+            onProgress(pct.coerceIn(64, 71), "Encoding AAC narration (${(ratio * 100).roundToInt()}%)...")
+        }
 
         // 3. Encode 1920x1080 H.264 video track with crossfades & burned-in captions
         onProgress(72, "Encoding 1080p H.264 video with crossfades & captions...")
@@ -137,11 +140,21 @@ object MediaCodecVideoAssembler {
         return pcm
     }
 
-    private fun encodeAacAudio(pcm: ByteArray, sampleRate: Int, channels: Int, outFile: File) {
+    private fun encodeAacAudio(
+        pcm: ByteArray,
+        sampleRate: Int,
+        channels: Int,
+        outFile: File,
+        onAudioProgress: (Double) -> Unit = {}
+    ) {
+        val bytesPerFrame = maxOf(2, channels * 2)
+        val alignedSize = pcm.size - (pcm.size % bytesPerFrame)
+        val maxChunkBytes = 4096 - (4096 % bytesPerFrame)
+
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxChunkBytes * 2)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -151,51 +164,95 @@ object MediaCodecVideoAssembler {
         var trackIndex = -1
         var muxerStarted = false
         val bufferInfo = MediaCodec.BufferInfo()
-        val bytesPerFrame = channels * 2
         var offset = 0
         var totalSamples = 0L
         var inputDone = false
         var outputDone = false
+        var eosWaitRetries = 0
+        var lastReportedStep = -1
 
         try {
             while (!outputDone) {
                 if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(10_000)
+                    val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
                         val inBuf = codec.getInputBuffer(inIdx)!!
                         inBuf.clear()
-                        if (offset >= pcm.size) {
-                            codec.queueInputBuffer(inIdx, 0, 0, (totalSamples * 1_000_000L) / sampleRate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        if (offset >= alignedSize) {
+                            codec.queueInputBuffer(
+                                inIdx,
+                                0,
+                                0,
+                                (totalSamples * 1_000_000L) / sampleRate,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
                             inputDone = true
                         } else {
-                            val chunk = minOf(inBuf.remaining(), pcm.size - offset)
-                            inBuf.put(pcm, offset, chunk)
-                            val ptsUs = (totalSamples * 1_000_000L) / sampleRate
-                            codec.queueInputBuffer(inIdx, 0, chunk, ptsUs, 0)
-                            offset += chunk
-                            totalSamples += (chunk / bytesPerFrame)
+                            val rawChunk = minOf(inBuf.remaining(), minOf(maxChunkBytes, alignedSize - offset))
+                            val chunk = rawChunk - (rawChunk % bytesPerFrame)
+                            if (chunk <= 0) {
+                                codec.queueInputBuffer(
+                                    inIdx,
+                                    0,
+                                    0,
+                                    (totalSamples * 1_000_000L) / sampleRate,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                inputDone = true
+                            } else {
+                                inBuf.put(pcm, offset, chunk)
+                                val ptsUs = (totalSamples * 1_000_000L) / sampleRate
+                                codec.queueInputBuffer(inIdx, 0, chunk, ptsUs, 0)
+                                offset += chunk
+                                totalSamples += (chunk / bytesPerFrame)
+                                val step = if (alignedSize > 0) ((offset * 10L) / alignedSize).toInt() else 10
+                                if (step != lastReportedStep) {
+                                    lastReportedStep = step
+                                    onAudioProgress(offset.toDouble() / maxOf(1, alignedSize))
+                                }
+                            }
                         }
                     }
                 }
 
-                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
-                when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        trackIndex = muxer.addTrack(codec.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
-                    }
-                    outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx)!!
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0 && muxerStarted) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
+                // Drain all available encoded AAC packets on each pass
+                while (true) {
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, if (inputDone) 10_000 else 0)
+                    when {
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (inputDone) {
+                                eosWaitRetries++
+                                if (eosWaitRetries > 60) {
+                                    outputDone = true
+                                }
+                            }
+                            break
                         }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            outputDone = true
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (!muxerStarted) {
+                                trackIndex = muxer.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
                         }
+                        outIdx >= 0 -> {
+                            eosWaitRetries = 0
+                            val outBuf = codec.getOutputBuffer(outIdx)!!
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 &&
+                                bufferInfo.size > 0 &&
+                                muxerStarted
+                            ) {
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                outputDone = true
+                                break
+                            }
+                        }
+                        else -> break
                     }
                 }
             }
@@ -252,16 +309,24 @@ object MediaCodecVideoAssembler {
 
         fun drainEncoder(endOfStream: Boolean) {
             if (endOfStream) codec.signalEndOfInputStream()
+            var eosRetries = 0
             while (true) {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000 else 0)
                 when {
-                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (!endOfStream) return
+                        eosRetries++
+                        if (eosRetries > 100) return
+                    }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        trackIndex = muxer.addTrack(codec.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
+                        if (!muxerStarted) {
+                            trackIndex = muxer.addTrack(codec.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
                     }
                     outIdx >= 0 -> {
+                        eosRetries = 0
                         val outBuf = codec.getOutputBuffer(outIdx)!!
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0 && muxerStarted) {
                             outBuf.position(bufferInfo.offset)
@@ -271,6 +336,7 @@ object MediaCodecVideoAssembler {
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return
                     }
+                    else -> return
                 }
             }
         }

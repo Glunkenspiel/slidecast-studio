@@ -17,6 +17,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +65,17 @@ class MainActivity : AppCompatActivity() {
             addJavascriptInterface(StudioBridge(), "AndroidStudio")
         }
 
-        setContentView(webView)
+        val container = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(0xFF0C0F14.toInt())
+            addView(webView)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        setContentView(container)
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
     }
 

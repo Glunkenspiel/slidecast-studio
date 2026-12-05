@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build-android-apk.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -27,10 +30,24 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ConveyorBelt.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ConveyorBelt-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/ConveyorBelt.apk
+
+      - name: Publish Latest Release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            gh release upload v1.1.0 android/ConveyorBelt.apk --clobber
+          else
+            gh release create v1.1.0 android/ConveyorBelt.apk \
+              --title "Conveyor Belt APK (Latest)" \
+              --notes "Direct one-tap Android APK download for Conveyor Belt (1080p DPI fix, Gemini Studio AI + Google HD WaveNet neural TTS, incandescent bulb intro splash & jingle)."
+          fi

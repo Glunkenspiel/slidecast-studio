@@ -168,88 +168,114 @@ Keep slide_number = ${slide.slideNumber}.
         schema: JSONObject,
         temperature: Double
     ): String {
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        val body = JSONObject().apply {
-            put("systemInstruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION)))
-            })
-            put("contents", JSONArray().put(JSONObject().apply {
-                put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-            }))
-            put("generationConfig", JSONObject().apply {
-                put("temperature", temperature)
-                put("responseMimeType", "application/json")
-                put("responseSchema", schema)
-            })
+        val candidateModels = if (model == "gemini-3.5-flash") {
+            listOf("gemini-3.5-flash", "gemini-2.5-flash")
+        } else {
+            listOf(model, "gemini-2.5-flash").distinct()
         }
 
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 90_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        var lastException: RuntimeException? = null
+        for ((idx, targetModel) in candidateModels.withIndex()) {
+            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$targetModel:generateContent?key=$apiKey"
+            val body = JSONObject().apply {
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION)))
+                })
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                }))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", temperature)
+                    put("responseMimeType", "application/json")
+                    put("responseSchema", schema)
+                })
+            }
+
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 90_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            conn.disconnect()
+
+            if (code !in 200..299) {
+                val errMsg = runCatching {
+                    JSONObject(responseText).getJSONObject("error").getString("message")
+                }.getOrDefault("HTTP $code: $responseText")
+                lastException = RuntimeException("Gemini API error: $errMsg")
+                if (code == 404 && idx < candidateModels.lastIndex) {
+                    continue
+                }
+                throw lastException
+            }
+
+            val root = JSONObject(responseText)
+            return root
+                .getJSONArray("candidates")
+                .getJSONObject(0)
+                .getJSONObject("content")
+                .getJSONArray("parts")
+                .getJSONObject(0)
+                .getString("text")
         }
-
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
-
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-        conn.disconnect()
-
-        if (code !in 200..299) {
-            val errMsg = runCatching {
-                JSONObject(responseText).getJSONObject("error").getString("message")
-            }.getOrDefault("HTTP $code: $responseText")
-            throw RuntimeException("Gemini API error: $errMsg")
-        }
-
-        val root = JSONObject(responseText)
-        return root
-            .getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
+        throw (lastException ?: RuntimeException("Gemini API call failed."))
     }
 
     suspend fun synthesizeSpeech(
         apiKey: String,
         voiceName: String,
         text: String,
-        outWav: java.io.File
+        outWav: java.io.File,
+        onStatus: ((String) -> Unit)? = null
     ): SynthesizedAudio = withContext(Dispatchers.IO) {
         require(apiKey.isNotBlank()) { "Gemini Studio voices require a Gemini API Key in API Settings (or select a Google HD WaveNet voice below)." }
 
         val cleanText = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "Thank you for watching." }
         val model = "gemini-2.5-flash-preview-tts"
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val cleanVoice = voiceName.removePrefix("gemini:").ifBlank { "Kore" }
 
-        val body = JSONObject().apply {
-            put("contents", JSONArray().put(JSONObject().apply {
-                put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", cleanText)))
-            }))
-            put("generationConfig", JSONObject().apply {
-                put("responseModalities", JSONArray().put("AUDIO"))
-                put("speechConfig", JSONObject().apply {
-                    put("voiceConfig", JSONObject().apply {
-                        put("prebuiltVoiceConfig", JSONObject().apply {
-                            put("voiceName", voiceName.removePrefix("gemini:").ifBlank { "Kore" })
-                        })
-                    })
-                })
-            })
-        }
+        // Explicit TTS transcript framing prevents HTTP 400 "Model tried to generate text"
+        // when the slide script contains imperative verbs, greetings ("sup"), or questions.
+        val promptTemplates = listOf(
+            "Say the following: $cleanText",
+            "Read the following transcript aloud verbatim without answering or adding any extra words:\n```$cleanText```\nNow generate the audio for this transcript.",
+            "Audio transcript to read aloud verbatim: \"$cleanText\""
+        )
 
+        var templateIdx = 0
         var lastError: Exception? = null
         var rawAudioBytes: ByteArray? = null
         var mimeType = "audio/L16;rate=24000"
 
-        for (attempt in 1..3) {
+        for (attempt in 1..4) {
+            val promptText = promptTemplates[minOf(templateIdx, promptTemplates.lastIndex)]
+            val body = JSONObject().apply {
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", JSONArray().put(JSONObject().put("text", promptText)))
+                }))
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", JSONArray().put("AUDIO"))
+                    put("speechConfig", JSONObject().apply {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().apply {
+                                put("voiceName", cleanVoice)
+                            })
+                        })
+                    })
+                })
+            }
+
             try {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -268,20 +294,52 @@ Keep slide_number = ${slide.slideNumber}.
                     val errMsg = runCatching {
                         JSONObject(responseText).getJSONObject("error").getString("message")
                     }.getOrDefault("HTTP $code")
-                    if ((code == 429 || code >= 500) && attempt < 3) {
-                        kotlinx.coroutines.delay(1_500L * attempt)
+
+                    if (code == 400 && errMsg.contains("generate text", ignoreCase = true) && templateIdx < promptTemplates.lastIndex) {
+                        templateIdx++
+                        continue
+                    }
+                    if (code == 429 && attempt < 4) {
+                        val hintedSec = Regex("retry in ([0-9.]+)s", RegexOption.IGNORE_CASE)
+                            .find(errMsg)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.toDoubleOrNull()
+                            ?.toLong()
+                        val waitSec = (hintedSec?.plus(2L) ?: (14L * attempt)).coerceIn(8L, 45L)
+                        onStatus?.invoke("Gemini TTS free-tier rate limit — waiting ${waitSec}s...")
+                        kotlinx.coroutines.delay(waitSec * 1_000L)
+                        continue
+                    }
+                    if (code >= 500 && attempt < 4) {
+                        kotlinx.coroutines.delay(2_000L * attempt)
                         continue
                     }
                     throw RuntimeException("Gemini TTS error: $errMsg")
                 }
 
-                val inlineData = JSONObject(responseText)
+                val parts = JSONObject(responseText)
                     .getJSONArray("candidates")
                     .getJSONObject(0)
                     .getJSONObject("content")
                     .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getJSONObject("inlineData")
+
+                var foundInline: JSONObject? = null
+                for (pIdx in 0 until parts.length()) {
+                    val part = parts.getJSONObject(pIdx)
+                    if (part.has("inlineData")) {
+                        foundInline = part.getJSONObject("inlineData")
+                        break
+                    }
+                }
+                if (foundInline == null) {
+                    if (templateIdx < promptTemplates.lastIndex) {
+                        templateIdx++
+                        continue
+                    }
+                    throw RuntimeException("Gemini TTS returned text instead of audio.")
+                }
+                val inlineData = foundInline
 
                 mimeType = inlineData.optString("mimeType", "audio/L16;rate=24000")
                 val b64 = inlineData.getString("data")
@@ -289,7 +347,10 @@ Keep slide_number = ${slide.slideNumber}.
                 break
             } catch (e: Exception) {
                 lastError = e
-                if (attempt < 3) kotlinx.coroutines.delay(1_200L * attempt)
+                if (e.message?.startsWith("Gemini TTS error:") == true) {
+                    throw e
+                }
+                if (attempt < 4) kotlinx.coroutines.delay(1_500L * attempt)
             }
         }
 

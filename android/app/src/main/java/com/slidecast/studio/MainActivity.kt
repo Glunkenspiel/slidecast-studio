@@ -330,8 +330,11 @@ class MainActivity : AppCompatActivity() {
                     val slideAudioClips = mutableListOf<SynthesizedAudio>()
                     for ((idx, slide) in slides.withIndex()) {
                         val wavFile = File(workDir, "slide_${idx + 1}.wav")
+                        val curPct = 5 + (idx * 32 / total)
                         val clip = if (useGeminiTts) {
-                            GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile)
+                            GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile) { waitMsg ->
+                                progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                            }
                         } else {
                             ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
                         }

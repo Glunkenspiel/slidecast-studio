@@ -1,0 +1,9 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+google-genai>=1.0.0
+edge-tts>=6.1.12
+playwright>=1.45.0
+python-dotenv>=1.0.1
+# Optional: uncomment to enable Google Cloud Text-to-Speech when GOOGLE_APPLICATION_CREDENTIALS is set
+# google-cloud-texttospeech>=2.16.0

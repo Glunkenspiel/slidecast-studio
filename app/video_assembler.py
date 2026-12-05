@@ -1,0 +1,185 @@
+"""FFmpeg video assembly: slides + crossfades + narration audio + burned-in captions."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Callable, Optional
+
+from app.tts_service import SlideAudioResult, write_combined_srt
+
+
+PADDING_TAIL_SEC = 0.55
+
+
+async def _run_ffmpeg(args: list[str], cwd: Path) -> None:
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        *args,
+        cwd=str(cwd),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await proc.communicate()
+    if proc.returncode != 0:
+        err_msg = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"FFmpeg failed (code {proc.returncode}): {err_msg}")
+
+
+async def assemble_video(
+    slide_pngs: list[Path],
+    audio_results: list[SlideAudioResult],
+    work_dir: Path,
+    output_mp4: Path,
+    burn_captions: bool = True,
+    crossfade_seconds: float = 0.45,
+    on_status: Optional[Callable[[str], None]] = None,
+) -> Path:
+    """Assemble PNG slides, MP3 narration clips, crossfades, and burned-in captions into an MP4."""
+    if not slide_pngs or len(slide_pngs) != len(audio_results):
+        raise ValueError("slide_pngs and audio_results must be non-empty and equal length.")
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    output_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    num_slides = len(slide_pngs)
+    fade = min(crossfade_seconds, PADDING_TAIL_SEC - 0.05) if num_slides > 1 else 0.0
+    fade = max(0.0, fade)
+
+    # 1. Build padded WAV audio segments and calculate exact timeline offsets
+    if on_status:
+        on_status("Normalizing and concatenating narration audio tracks...")
+
+    seg_durs: list[float] = []
+    start_offsets: list[float] = []
+    cursor = 0.0
+
+    audio_inputs: list[str] = []
+    audio_filters: list[str] = []
+    for idx, res in enumerate(audio_results):
+        start_offsets.append(cursor)
+        seg_dur = res.duration_sec + PADDING_TAIL_SEC
+        seg_durs.append(seg_dur)
+        cursor += seg_dur
+
+        audio_inputs.extend(["-i", str(res.audio_path.resolve())])
+        # Resample to uniform 48kHz stereo and pad tail silence to exact seg_dur
+        audio_filters.append(
+            f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+            f"apad=whole_dur={seg_dur:.4f}[a{idx}]"
+        )
+
+    concat_inputs = "".join(f"[a{i}]" for i in range(num_slides))
+    audio_filters.append(f"{concat_inputs}concat=n={num_slides}:v=0:a=1[aout]")
+
+    combined_audio = work_dir / "narration_full.m4a"
+    await _run_ffmpeg(
+        [
+            *audio_inputs,
+            "-filter_complex",
+            ";".join(audio_filters),
+            "-map",
+            "[aout]",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            str(combined_audio.resolve()),
+        ],
+        cwd=work_dir,
+    )
+
+    # 2. Write synchronized deck-wide SRT captions
+    srt_path = work_dir / "captions.srt"
+    if burn_captions:
+        write_combined_srt(audio_results, start_offsets, srt_path)
+
+    # 3. Assemble video with xfade transitions + optional burned-in subtitles
+    if on_status:
+        on_status("Encoding 1080p H.264 video with crossfades and captions...")
+
+    video_inputs: list[str] = []
+    video_filters: list[str] = []
+
+    for idx, png in enumerate(slide_pngs):
+        # Slide 0 has duration seg_durs[0]; subsequent slides add `fade` so xfade lands during the tail pause
+        clip_dur = seg_durs[idx] if (idx == 0 or fade <= 0.0) else (seg_durs[idx] + fade)
+        video_inputs.extend(
+            ["-loop", "1", "-framerate", "30", "-t", f"{clip_dur:.4f}", "-i", str(png.resolve())]
+        )
+        video_filters.append(
+            f"[{idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
+            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"
+        )
+
+    if num_slides == 1:
+        last_v = "v0"
+    elif fade > 0.0:
+        prev = "v0"
+        accumulated = seg_durs[0]
+        for idx in range(1, num_slides):
+            offset = max(0.0, accumulated - fade)
+            nxt = f"xf{idx}"
+            video_filters.append(
+                f"[{prev}][v{idx}]xfade=transition=fade:duration={fade:.4f}:offset={offset:.4f}[{nxt}]"
+            )
+            prev = nxt
+            accumulated += seg_durs[idx]
+        last_v = prev
+    else:
+        v_concat = "".join(f"[v{i}]" for i in range(num_slides))
+        video_filters.append(f"{v_concat}concat=n={num_slides}:v=1:a=0[vcat]")
+        last_v = "vcat"
+
+    if burn_captions and srt_path.exists() and srt_path.stat().st_size > 0:
+        # Styled bottom-center broadcast captions inside our 156px safe zone
+        style = (
+            "FontName=DejaVu Sans,"
+            "FontSize=17,"
+            "PrimaryColour=&H00FFFFFF,"
+            "OutlineColour=&H000D1015,"
+            "BackColour=&H990D1015,"
+            "BorderStyle=4,"
+            "Outline=1,"
+            "Shadow=0,"
+            "MarginV=26,"
+            "Alignment=2"
+        )
+        video_filters.append(f"[{last_v}]subtitles='captions.srt':force_style='{style}'[vfinal]")
+        last_v = "vfinal"
+
+    audio_input_idx = num_slides
+    video_inputs.extend(["-i", str(combined_audio.resolve())])
+
+    await _run_ffmpeg(
+        [
+            *video_inputs,
+            "-filter_complex",
+            ";".join(video_filters),
+            "-map",
+            f"[{last_v}]",
+            "-map",
+            f"{audio_input_idx}:a",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "copy",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(output_mp4.resolve()),
+        ],
+        cwd=work_dir,
+    )
+
+    return output_mp4

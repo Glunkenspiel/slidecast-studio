@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SlideCast Studio — Narrated Presentation Video Generator</title>
+  <meta name="description" content="Turn a theme and story into a narrated 1080p presentation video (MP4) using Gemini, Neural TTS, Playwright, and FFmpeg." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">SC</div>
+        <div class="brand-text">
+          <span class="brand-name">SlideCast Studio</span>
+          <span class="brand-sub">Local Narrated Video Pipeline</span>
+        </div>
+      </div>
+
+      <nav class="stepper" aria-label="Workflow stages">
+        <button class="step-btn active" data-stage="1" id="nav-stage-1">
+          <span class="step-idx">1</span>
+          <span>Brief &amp; Generate</span>
+        </button>
+        <span class="step-sep" aria-hidden="true"></span>
+        <button class="step-btn" data-stage="2" id="nav-stage-2" disabled>
+          <span class="step-idx">2</span>
+          <span>Review &amp; Tweak</span>
+        </button>
+        <span class="step-sep" aria-hidden="true"></span>
+        <button class="step-btn" data-stage="3" id="nav-stage-3" disabled>
+          <span class="step-idx">3</span>
+          <span>Render Video</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="env-pill" id="env-status-pill" title="Environment readiness">
+          <span class="status-dot"></span>
+          <span id="env-status-label">Checking...</span>
+        </div>
+        <button class="btn btn-ghost" id="btn-open-settings" type="button">
+          Settings
+        </button>
+      </div>
+    </header>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- STAGE 1: Brief & Generate -->
+      <section class="stage-panel active" id="stage-1">
+        <div class="stage-intro">
+          <h1>Create a Narrated Presentation Video</h1>
+          <p>Describe your theme and story angle. Gemini structures the deck and script, you refine every slide, and the local pipeline renders a 1080p MP4 with synced neural voiceover and captions.</p>
+        </div>
+
+        <div class="brief-grid">
+          <form id="brief-form" class="studio-card brief-form">
+            <div class="field">
+              <label for="input-theme">Theme / Topic</label>
+              <input
+                type="text"
+                id="input-theme"
+                placeholder="e.g., Why Local-First Software Is Making a Comeback"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="input-story">Story Angle &amp; Key Points</label>
+              <textarea
+                id="input-story"
+                rows="5"
+                placeholder="Outline the narrative arc, audience, comparisons, or key takeaways you want covered..."
+                required
+              ></textarea>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="input-duration">
+                  Target Duration
+                  <span class="mono-meta" id="duration-meta">5 min · ~6 slides · ~700 words</span>
+                </label>
+                <div class="range-wrap">
+                  <input type="range" id="input-duration" min="1" max="15" step="1" value="5" />
+                  <span class="range-val" id="duration-val">5 min</span>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="input-slide-theme">Slide Visual Theme</label>
+                <select id="input-slide-theme">
+                  <option value="obsidian">Obsidian Studio (Dark Amber)</option>
+                  <option value="slate">Editorial Slate (Teal)</option>
+                  <option value="ivory">Warm Ivory (Light Editorial)</option>
+                  <option value="emerald">Midnight Emerald</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="input-voice">Narrator Voice</label>
+              <div class="voice-picker-row">
+                <select id="input-voice"></select>
+                <button type="button" class="btn btn-secondary" id="btn-preview-voice">
+                  Audition Voice
+                </button>
+              </div>
+              <audio id="voice-preview-audio" class="hidden"></audio>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-lg" id="btn-generate">
+                Generate Storyboard &amp; Script
+              </button>
+              <button type="button" class="btn btn-ghost" id="btn-load-sample">
+                Load Sample Deck
+              </button>
+              <button type="button" class="btn btn-ghost hidden" id="btn-resume-saved">
+                Resume Saved Deck
+              </button>
+            </div>
+          </form>
+
+          <aside class="studio-card pipeline-sidebar">
+            <h2>Production Pipeline</h2>
+            <ol class="pipeline-list">
+              <li>
+                <span class="pipe-num">01</span>
+                <div>
+                  <strong>Gemini Structured Output</strong>
+                  <p>Generates a strict JSON storyboard with varied slide layouts and ~140 WPM spoken narration.</p>
+                </div>
+              </li>
+              <li>
+                <span class="pipe-num">02</span>
+                <div>
+                  <strong>Human-in-the-Loop Editor</strong>
+                  <p>Edit titles, bullets, layouts, and voiceover scripts with live 1080p HTML/CSS previews.</p>
+                </div>
+              </li>
+              <li>
+                <span class="pipe-num">03</span>
+                <div>
+                  <strong>Neural TTS + Playwright + FFmpeg</strong>
+                  <p>Synthesizes neural audio, captures crisp 1920&times;1080 slides, and masters an MP4 with crossfades &amp; burned-in captions.</p>
+                </div>
+              </li>
+            </ol>
+
+            <div class="sidebar-divider"></div>
+
+            <div class="env-mini" id="env-mini-list"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- STAGE 2: Review & Tweak -->
+      <section class="stage-panel" id="stage-2">
+        <div class="deck-toolbar studio-card">
+          <div class="deck-title-group">
+            <label for="deck-title-input" class="sr-only">Deck Title</label>
+            <input type="text" id="deck-title-input" class="deck-title-input" placeholder="Presentation Deck Title" />
+            <div class="deck-stats mono-meta" id="deck-stats">0 slides · 0 words · ~0m 0s at 140 WPM</div>
+          </div>
+
+          <div class="deck-toolbar-actions">
+            <select id="stage2-theme-select" class="compact-select" aria-label="Slide theme">
+              <option value="obsidian">Obsidian</option>
+              <option value="slate">Slate</option>
+              <option value="ivory">Ivory</option>
+              <option value="emerald">Emerald</option>
+            </select>
+            <button type="button" class="btn btn-secondary" id="btn-add-slide">+ Add Slide</button>
+            <button type="button" class="btn btn-secondary" id="btn-save-edits">Save Edits</button>
+            <button type="button" class="btn btn-primary" id="btn-go-render">Proceed to Render &rarr;</button>
+          </div>
+        </div>
+
+        <div id="slides-container" class="slides-container"></div>
+      </section>
+
+      <!-- STAGE 3: Render Final Video -->
+      <section class="stage-panel" id="stage-3">
+        <div class="render-grid">
+          <div class="studio-card render-controls">
+            <div class="render-header">
+              <div>
+                <h2 id="render-deck-title">Ready to Master Video</h2>
+                <p class="muted" id="render-deck-summary"></p>
+              </div>
+              <button type="button" class="btn btn-ghost" id="btn-back-stage2">&larr; Edit Slides</button>
+            </div>
+
+            <div class="render-options">
+              <div class="field">
+                <label for="render-voice-select">Narrator Voice</label>
+                <select id="render-voice-select"></select>
+              </div>
+
+              <div class="field">
+                <label for="render-provider-select">TTS Engine</label>
+                <select id="render-provider-select">
+                  <option value="edge">Edge TTS (Free Neural)</option>
+                  <option value="gcp" id="opt-gcp-tts">Google Cloud TTS</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="render-crossfade">
+                  Crossfade Transition
+                  <span class="mono-meta" id="crossfade-val">0.45s</span>
+                </label>
+                <input type="range" id="render-crossfade" min="0" max="0.5" step="0.05" value="0.45" />
+              </div>
+
+              <div class="field checkbox-field">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="render-captions-toggle" checked />
+                  <span>Burn in synchronized captions (SRT)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="render-cta">
+              <button type="button" class="btn btn-primary btn-lg" id="btn-render-video">
+                Generate MP4 Video
+              </button>
+            </div>
+
+            <!-- Live Progress -->
+            <div class="progress-box hidden" id="render-progress-box">
+              <div class="progress-head">
+                <span class="progress-stage" id="render-stage-label">Initializing...</span>
+                <span class="mono-meta" id="render-percent-label">0%</span>
+              </div>
+              <div class="progress-bar-track">
+                <div class="progress-bar-fill" id="render-progress-fill" style="width: 0%"></div>
+              </div>
+              <p class="progress-msg" id="render-status-msg"></p>
+              <pre class="render-log" id="render-log"></pre>
+            </div>
+          </div>
+
+          <!-- Video Output Preview -->
+          <div class="studio-card video-stage">
+            <div class="video-placeholder" id="video-placeholder">
+              <div class="placeholder-icon">&#9654;</div>
+              <h3>Final 1080p MP4 Preview</h3>
+              <p>Click <strong>Generate MP4 Video</strong> to synthesize narration, render slides, and assemble your presentation.</p>
+            </div>
+
+            <div class="video-ready hidden" id="video-ready">
+              <video id="final-video-player" controls playsinline></video>
+              <div class="video-footer">
+                <div class="mono-meta" id="video-meta-info">1920&times;1080 · H.264 / AAC</div>
+                <a id="btn-download-mp4" class="btn btn-primary" href="#" download>
+                  Download MP4
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="settings-title">Studio Settings &amp; Environment</h2>
+        <button type="button" class="btn-icon" id="btn-close-settings" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="setting-api-key">Gemini API Key (Optional override if GEMINI_API_KEY is not set in env)</label>
+          <input type="password" id="setting-api-key" placeholder="AIza..." autocomplete="off" />
+          <span class="field-hint">Stored only in your browser's localStorage and sent directly to your local FastAPI server.</span>
+        </div>
+
+        <div class="field">
+          <label for="setting-model">Gemini Model</label>
+          <input type="text" id="setting-model" value="gemini-3.5-flash" />
+        </div>
+
+        <div class="env-details" id="settings-env-details"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

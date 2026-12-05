@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.env_check import get_environment_status
 from app.gemini_service import generate_presentation_plan, regenerate_single_slide
+from app.intro_splash import INTRO_DURATION_SEC, ensure_intro_splash_mp4
 from app.schemas import (
     EpiphanySlide,
     GenerateRequest,
@@ -39,8 +40,9 @@ WORKSPACE_DIR = BASE_DIR / "workspace"
 DECKS_DIR = WORKSPACE_DIR / "decks"
 RENDERS_DIR = WORKSPACE_DIR / "renders"
 PREVIEWS_DIR = WORKSPACE_DIR / "voice_previews"
+INTRO_DIR = WORKSPACE_DIR / "intro"
 
-for _d in (DECKS_DIR, RENDERS_DIR, PREVIEWS_DIR):
+for _d in (DECKS_DIR, RENDERS_DIR, PREVIEWS_DIR, INTRO_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
@@ -319,11 +321,17 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             on_slide_done=_on_slide_png,
         )
 
-        # Step 3: Assemble final MP4 via FFmpeg (75% -> 100%)
-        job.log("Assembling final MP4 with FFmpeg crossfades and captions...", 78, "FFmpeg Mastering")
+        # Optional Step 2.5: Prepare cached Conveyor Belt intro splash + jingle
+        intro_mp4: Optional[Path] = None
+        if req.include_intro:
+            job.log("Preparing Conveyor Belt intro splash animation & jingle...", 76, "Intro Splash")
+            intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR)
+
+        # Step 3: Assemble final MP4 via FFmpeg (78% -> 100%)
+        job.log("Assembling final MP4 with FFmpeg crossfades and captions...", 80, "FFmpeg Mastering")
 
         def _on_ffmpeg_status(msg: str) -> None:
-            job.log(msg, min(95, job.percent + 6), "FFmpeg Mastering")
+            job.log(msg, min(95, job.percent + 5), "FFmpeg Mastering")
 
         await assemble_video(
             slide_pngs=slide_pngs,
@@ -332,10 +340,11 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             output_mp4=output_mp4,
             burn_captions=req.burn_captions,
             crossfade_seconds=req.crossfade_seconds,
+            intro_mp4=intro_mp4,
             on_status=_on_ffmpeg_status,
         )
 
-        total_dur = sum(r.duration_sec + 0.55 for r in audio_results)
+        total_dur = sum(r.duration_sec + 0.55 for r in audio_results) + (INTRO_DURATION_SEC if intro_mp4 else 0.0)
         job.duration_sec = round(total_dur, 1)
         job.video_url = f"/api/videos/{job.job_id}.mp4"
         job.status = "completed"
@@ -345,6 +354,15 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
         job.status = "failed"
         job.error = str(exc)
         job.log(f"Render failed: {exc}", job.percent, "Failed")
+
+
+@app.get("/api/intro-preview.mp4")
+async def api_intro_preview() -> FileResponse:
+    try:
+        intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to build intro splash: {exc}") from exc
+    return FileResponse(intro_mp4, media_type="video/mp4", filename="conveyor_belt_intro.mp4")
 
 
 @app.post("/api/render")
@@ -409,5 +427,5 @@ async def api_get_video(job_id: str, download: int = Query(default=0)) -> FileRe
 
     headers = {}
     if download:
-        headers["Content-Disposition"] = f'attachment; filename="slidecast_{safe_id}.mp4"'
+        headers["Content-Disposition"] = f'attachment; filename="conveyor_belt_{safe_id}.mp4"'
     return FileResponse(video_path, media_type="video/mp4", headers=headers)

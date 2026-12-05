@@ -37,9 +37,10 @@ async def assemble_video(
     output_mp4: Path,
     burn_captions: bool = True,
     crossfade_seconds: float = 0.45,
+    intro_mp4: Optional[Path] = None,
     on_status: Optional[Callable[[str], None]] = None,
 ) -> Path:
-    """Assemble PNG slides, MP3 narration clips, crossfades, and burned-in captions into an MP4."""
+    """Assemble PNG slides, MP3 narration clips, crossfades, burned-in captions, and optional Conveyor Belt intro into an MP4."""
     if not slide_pngs or len(slide_pngs) != len(audio_results):
         raise ValueError("slide_pngs and audio_results must be non-empty and equal length.")
 
@@ -50,7 +51,7 @@ async def assemble_video(
     fade = min(crossfade_seconds, PADDING_TAIL_SEC - 0.05) if num_slides > 1 else 0.0
     fade = max(0.0, fade)
 
-    # 1. Build padded WAV audio segments and calculate exact timeline offsets
+    # 1. Build padded audio segments and calculate exact timeline offsets
     if on_status:
         on_status("Normalizing and concatenating narration audio tracks...")
 
@@ -67,7 +68,6 @@ async def assemble_video(
         cursor += seg_dur
 
         audio_inputs.extend(["-i", str(res.audio_path.resolve())])
-        # Resample to uniform 48kHz stereo and pad tail silence to exact seg_dur
         audio_filters.append(
             f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
             f"apad=whole_dur={seg_dur:.4f}[a{idx}]"
@@ -98,15 +98,14 @@ async def assemble_video(
     if burn_captions:
         write_combined_srt(audio_results, start_offsets, srt_path)
 
-    # 3. Assemble video with xfade transitions + optional burned-in subtitles
+    # 3. Assemble slides video with xfade transitions + optional burned-in subtitles
     if on_status:
-        on_status("Encoding 1080p H.264 video with crossfades and captions...")
+        on_status("Encoding 1080p H.264 slides with crossfades and captions...")
 
     video_inputs: list[str] = []
     video_filters: list[str] = []
 
     for idx, png in enumerate(slide_pngs):
-        # Slide 0 has duration seg_durs[0]; subsequent slides add `fade` so xfade lands during the tail pause
         clip_dur = seg_durs[idx] if (idx == 0 or fade <= 0.0) else (seg_durs[idx] + fade)
         video_inputs.extend(
             ["-loop", "1", "-framerate", "30", "-t", f"{clip_dur:.4f}", "-i", str(png.resolve())]
@@ -136,7 +135,6 @@ async def assemble_video(
         last_v = "vcat"
 
     if burn_captions and srt_path.exists() and srt_path.stat().st_size > 0:
-        # Styled bottom-center broadcast captions inside our 156px safe zone
         style = (
             "FontName=DejaVu Sans,"
             "FontSize=17,"
@@ -154,6 +152,8 @@ async def assemble_video(
 
     audio_input_idx = num_slides
     video_inputs.extend(["-i", str(combined_audio.resolve())])
+
+    slides_mp4 = work_dir / "slides_body.mp4" if intro_mp4 else output_mp4
 
     await _run_ffmpeg(
         [
@@ -177,9 +177,37 @@ async def assemble_video(
             "-shortest",
             "-movflags",
             "+faststart",
-            str(output_mp4.resolve()),
+            str(slides_mp4.resolve()),
         ],
         cwd=work_dir,
     )
+
+    # 4. Prepend Conveyor Belt intro splash + jingle if requested
+    if intro_mp4 and intro_mp4.exists():
+        if on_status:
+            on_status("Prepending Conveyor Belt intro splash & jingle...")
+        await _run_ffmpeg(
+            [
+                "-i", str(intro_mp4.resolve()),
+                "-i", str(slides_mp4.resolve()),
+                "-filter_complex",
+                "[0:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[iv];"
+                "[1:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[sv];"
+                "[0:a]aresample=48000,aformat=channel_layouts=stereo[ia];"
+                "[1:a]aresample=48000,aformat=channel_layouts=stereo[sa];"
+                "[iv][ia][sv][sa]concat=n=2:v=1:a=1[vout][aout]",
+                "-map", "[vout]",
+                "-map", "[aout]",
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-crf", "20",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-movflags", "+faststart",
+                str(output_mp4.resolve()),
+            ],
+            cwd=work_dir,
+        )
 
     return output_mp4

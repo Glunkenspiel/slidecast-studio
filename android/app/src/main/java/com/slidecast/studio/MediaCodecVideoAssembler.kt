@@ -51,6 +51,7 @@ object MediaCodecVideoAssembler {
         outputMp4: File,
         burnCaptions: Boolean,
         crossfadeSec: Double,
+        introClipCount: Int = 0,
         onProgress: (Int, String) -> Unit
     ): Double = withContext(Dispatchers.Default) {
         require(slideBitmaps.isNotEmpty() && slideBitmaps.size == audioClips.size)
@@ -62,8 +63,8 @@ object MediaCodecVideoAssembler {
         val channels = audioClips.first().channels
         val fade = if (slideBitmaps.size > 1) crossfadeSec.coerceIn(0.0, TAIL_PAD_SEC - 0.05) else 0.0
 
-        // 1. Concatenate PCM audio with tail silence + compute timeline offsets & cues
-        onProgress(55, "Concatenating narration audio tracks...")
+        // 1. Concatenate PCM audio with tail silence (only after slide clips, not mid-intro)
+        onProgress(55, "Concatenating jingle and narration audio tracks...")
         val pcmStream = ByteArrayOutputStream()
         val startOffsets = mutableListOf<Double>()
         val segDurs = mutableListOf<Double>()
@@ -72,12 +73,16 @@ object MediaCodecVideoAssembler {
         val padBytes = ((TAIL_PAD_SEC * sampleRate).roundToInt() * channels * 2)
         val silenceBuf = ByteArray(padBytes)
 
-        for (clip in audioClips) {
+        for ((idx, clip) in audioClips.withIndex()) {
             startOffsets.add(cursor)
             val normPcm = normalizeChannels(clip.pcmBytes, clip.channels, channels)
             pcmStream.write(normPcm)
-            pcmStream.write(silenceBuf)
-            val segDur = clip.durationSec + TAIL_PAD_SEC
+            val isMidIntro = idx < introClipCount - 1
+            val padDur = if (isMidIntro) 0.0 else TAIL_PAD_SEC
+            if (!isMidIntro) {
+                pcmStream.write(silenceBuf)
+            }
+            val segDur = clip.durationSec + padDur
             segDurs.add(segDur)
             for (cue in clip.cues) {
                 allCues.add(CaptionCue(cursor + cue.startSec, cursor + cue.endSec, cue.text))

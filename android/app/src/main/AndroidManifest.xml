@@ -12,7 +12,7 @@
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
-        android:label="SlideCast Studio"
+        android:label="Conveyor Belt"
         android:supportsRtl="true"
         android:theme="@style/Theme.SlideCastStudio">
 

@@ -1,6 +1,6 @@
-# SlideCast Studio
+# Conveyor Belt
 
-A complete, self-contained local web application that turns a theme and story into a narrated **1920×1080 MP4 presentation video** — with zero timeline editing or external SaaS subscriptions.
+A complete, self-contained local web app and 100% on-device Android APK that turns a theme and story into a narrated **1920×1080 MP4 epiphany presentation video** — complete with an animated incandescent light bulb intro splash and studio jingle.
 
 ## Architecture & Tech Stack
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.intro_splash import ensure_intro_splash_mp4
 from app.main import SAMPLE_DECK, app
 from app.schemas import EpiphanySlide
 from app.slide_renderer import render_slide_html, render_slides_to_pngs
@@ -22,7 +23,7 @@ def test_api_endpoints_and_all_epiphany_layouts() -> None:
 
     r = client.get("/")
     assert r.status_code == 200
-    assert "SlideCast Studio" in r.text
+    assert "Conveyor Belt" in r.text
 
     health = client.get("/api/health").json()
     assert health["environment"]["ffmpeg"]["installed"] is True
@@ -118,6 +119,9 @@ async def _run_render_pipeline_check() -> None:
                 )
             )
 
+        intro_mp4 = await ensure_intro_splash_mp4(work / "intro")
+        assert intro_mp4.exists() and intro_mp4.stat().st_size > 20_000
+
         out_mp4 = work / "final.mp4"
         await assemble_video(
             slide_pngs=pngs,
@@ -126,6 +130,7 @@ async def _run_render_pipeline_check() -> None:
             output_mp4=out_mp4,
             burn_captions=True,
             crossfade_seconds=0.4,
+            intro_mp4=intro_mp4,
         )
         assert out_mp4.exists() and out_mp4.stat().st_size > 20_000
 

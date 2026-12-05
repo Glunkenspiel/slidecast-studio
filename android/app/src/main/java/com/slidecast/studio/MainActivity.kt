@@ -90,14 +90,14 @@ class MainActivity : AppCompatActivity() {
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/SlideCastStudio")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ConveyorBelt")
                 }
                 val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
                     ?: return null
                 contentResolver.openOutputStream(uri)?.use { out ->
                     mp4File.inputStream().use { it.copyTo(out) }
                 }
-                "Movies/SlideCastStudio/$displayName"
+                "Movies/ConveyorBelt/$displayName"
             } else {
                 mp4File.absolutePath
             }
@@ -229,12 +229,13 @@ class MainActivity : AppCompatActivity() {
             voiceId: String,
             slideTheme: String,
             burnCaptions: Boolean,
-            crossfadeSec: Double
+            crossfadeSec: Double,
+            includeIntro: Boolean
         ) {
             scope.launch {
                 val jobId = UUID.randomUUID().toString().take(8)
                 val workDir = File(cacheDir, "work_$jobId").apply { mkdirs() }
-                val outMp4 = File(rendersDir, "slidecast_$jobId.mp4")
+                val outMp4 = File(rendersDir, "conveyor_belt_$jobId.mp4")
 
                 fun progress(pct: Int, stage: String, msg: String) {
                     emitJsEvent("render_progress", JSONObject().apply {
@@ -251,45 +252,69 @@ class MainActivity : AppCompatActivity() {
 
                     // 1. On-device Android TTS synthesis
                     progress(5, "On-Device TTS", "Synthesizing narration for $total slides...")
-                    val audioClips = mutableListOf<SynthesizedAudio>()
+                    val slideAudioClips = mutableListOf<SynthesizedAudio>()
                     for ((idx, slide) in slides.withIndex()) {
                         val wavFile = File(workDir, "slide_${idx + 1}.wav")
                         val clip = ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
-                        audioClips.add(clip)
-                        val pct = 5 + ((idx + 1) * 30 / total)
+                        slideAudioClips.add(clip)
+                        val pct = 5 + ((idx + 1) * 28 / total)
                         progress(pct, "On-Device TTS", "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                     }
 
-                    // 2. Capture 1920x1080 Bitmaps via offscreen WebView
-                    progress(36, "Slide Capture", "Capturing crisp 1920x1080 slides...")
-                    val bitmaps = OffscreenSlideCapturer.captureSlideBitmaps(
+                    // 2. Capture 1920x1080 Bitmaps via offscreen WebView (+ optional Conveyor Belt intro)
+                    val allBitmaps = mutableListOf<android.graphics.Bitmap>()
+                    val allAudioClips = mutableListOf<SynthesizedAudio>()
+                    var introCount = 0
+
+                    if (includeIntro) {
+                        progress(34, "Intro Splash", "Rendering Conveyor Belt incandescent intro & jingle...")
+                        val introBitmaps = OffscreenSlideCapturer.captureHtmlBitmaps(
+                            context = this@MainActivity,
+                            htmlDocs = IntroSplashGenerator.introHtmlList()
+                        )
+                        val firstAudio = slideAudioClips.first()
+                        val introAudio = IntroSplashGenerator.synthesizeIntroAudioClips(
+                            sampleRate = firstAudio.sampleRate,
+                            channels = firstAudio.channels,
+                            workDir = workDir
+                        )
+                        allBitmaps.addAll(introBitmaps)
+                        allAudioClips.addAll(introAudio)
+                        introCount = introBitmaps.size
+                    }
+
+                    progress(40, "Slide Capture", "Capturing crisp 1920x1080 slides...")
+                    val slideBitmaps = OffscreenSlideCapturer.captureSlideBitmaps(
                         context = this@MainActivity,
                         slides = slides,
                         deckTitle = plan.deckTitle,
                         slideTheme = slideTheme
                     ) { done, count ->
-                        val pct = 36 + (done * 18 / count)
+                        val pct = 40 + (done * 14 / count)
                         progress(pct, "Slide Capture", "Captured 1080p frame $done/$count")
                     }
+                    allBitmaps.addAll(slideBitmaps)
+                    allAudioClips.addAll(slideAudioClips)
 
                     // 3. Hardware MediaCodec H.264 + AAC MP4 assembly
                     val totalDur = try {
                         MediaCodecVideoAssembler.assembleMp4(
-                            slideBitmaps = bitmaps,
-                            audioClips = audioClips,
+                            slideBitmaps = allBitmaps,
+                            audioClips = allAudioClips,
                             workDir = workDir,
                             outputMp4 = outMp4,
                             burnCaptions = burnCaptions,
-                            crossfadeSec = crossfadeSec
+                            crossfadeSec = crossfadeSec,
+                            introClipCount = introCount
                         ) { pct, msg ->
                             progress(pct, "MediaCodec Mastering", msg)
                         }
                     } finally {
-                        bitmaps.forEach { it.recycle() }
+                        allBitmaps.forEach { it.recycle() }
                     }
 
                     latestMp4File = outMp4
-                    val galleryPath = saveMp4ToGallery(outMp4, "SlideCast_$jobId.mp4")
+                    val galleryPath = saveMp4ToGallery(outMp4, "ConveyorBelt_$jobId.mp4")
                     workDir.deleteRecursively()
 
                     emitJsEvent("render_complete", JSONObject().apply {

@@ -698,6 +698,7 @@
           slide_theme: state.slideTheme,
           burn_captions: $('render-captions-toggle').checked,
           crossfade_seconds: Number($('render-crossfade').value),
+          include_intro: $('render-intro-toggle').checked,
         }),
       });
       const data = await res.json();
@@ -787,6 +788,30 @@
 
   function escapeAttr(str) {
     return escapeHtml(str).replace(/"/g, '&quot;');
+  }
+
+  $('btn-preview-intro').addEventListener('click', () => {
+    $('video-placeholder').classList.add('hidden');
+    $('video-ready').classList.remove('hidden');
+    const player = $('final-video-player');
+    player.src = `/api/intro-preview.mp4?t=${Date.now()}`;
+    player.load();
+    player.play().catch(() => {});
+    $('btn-download-mp4').href = '/api/intro-preview.mp4';
+    $('video-meta-info').textContent = 'Conveyor Belt Intro Splash · 1920×1080 · 2.65s + Jingle';
+  });
+
+  // Animated Conveyor Belt launch splash (wordmark -> bulb appears -> bulb lights up -> fade out)
+  const splash = $('cb-splash');
+  if (splash) {
+    const dismiss = () => {
+      splash.classList.add('fade-out');
+      setTimeout(() => splash.classList.add('hidden'), 460);
+    };
+    splash.addEventListener('click', dismiss);
+    setTimeout(() => splash.classList.add('show-bulb'), 380);
+    setTimeout(() => splash.classList.add('lit'), 920);
+    setTimeout(dismiss, 2150);
   }
 
   init();

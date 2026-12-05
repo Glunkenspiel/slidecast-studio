@@ -66,4 +66,41 @@ object OffscreenSlideCapturer {
         }
         bitmaps
     }
+
+    suspend fun captureHtmlBitmaps(
+        context: Context,
+        htmlDocs: List<String>
+    ): List<Bitmap> = withContext(Dispatchers.Main) {
+        val webView = WebView(context).apply {
+            settings.javaScriptEnabled = false
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = false
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            measure(
+                View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY)
+            )
+            layout(0, 0, WIDTH, HEIGHT)
+        }
+        val bitmaps = mutableListOf<Bitmap>()
+        try {
+            for (html in htmlDocs) {
+                val loaded = CompletableDeferred<Unit>()
+                webView.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        if (!loaded.isCompleted) loaded.complete(Unit)
+                    }
+                }
+                webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                loaded.await()
+                delay(140)
+                val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+                webView.draw(Canvas(bmp))
+                bitmaps.add(bmp)
+            }
+        } finally {
+            webView.destroy()
+        }
+        bitmaps
+    }
 }

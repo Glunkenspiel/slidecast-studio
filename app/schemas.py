@@ -67,6 +67,7 @@ class RenderRequest(BaseModel):
     slide_theme: Literal["obsidian", "slate", "ivory", "emerald"] = Field(default="obsidian")
     burn_captions: bool = Field(default=True)
     crossfade_seconds: float = Field(default=0.45, ge=0.0, le=1.5)
+    include_intro: bool = Field(default=True)
 
 
 class VoicePreviewRequest(BaseModel):

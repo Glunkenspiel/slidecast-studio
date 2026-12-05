@@ -3,22 +3,52 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SlideCast Studio — Narrated Presentation Video Generator</title>
-  <meta name="description" content="Turn a theme and story into a narrated 1080p presentation video (MP4) using Gemini, Neural TTS, Playwright, and FFmpeg." />
+  <title>Conveyor Belt — Narrated Presentation Video Studio</title>
+  <meta name="description" content="Conveyor Belt turns a theme and story into a narrated 1080p epiphany presentation video (MP4) with an incandescent intro splash and jingle." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <!-- Conveyor Belt Animated Splash Screen -->
+  <div id="cb-splash" class="cb-splash" aria-label="Conveyor Belt loading splash">
+    <div class="cb-splash-glow"></div>
+    <svg class="cb-splash-bulb" width="132" height="132" viewBox="0 0 320 320" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="splashLitGlass" cx="50%" cy="44%" r="55%">
+          <stop offset="0%" stop-color="#fffbeb" stop-opacity="0.98"/>
+          <stop offset="45%" stop-color="#ffd166" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#e89a25" stop-opacity="0.08"/>
+        </radialGradient>
+      </defs>
+      <g class="cb-bulb-rays" stroke="#ffd166" stroke-width="6" stroke-linecap="round">
+        <line x1="160" y1="16" x2="160" y2="42"/>
+        <line x1="68" y1="54" x2="86" y2="72"/>
+        <line x1="252" y1="54" x2="234" y2="72"/>
+        <line x1="34" y1="142" x2="62" y2="142"/>
+        <line x1="286" y1="142" x2="258" y2="142"/>
+        <line x1="66" y1="224" x2="88" y2="208"/>
+        <line x1="254" y1="224" x2="232" y2="208"/>
+      </g>
+      <path class="cb-bulb-glass" d="M160 58 C110 58 76 94 76 142 C76 174 96 196 112 218 C119 228 122 238 122 248 L198 248 C198 238 201 228 208 218 C224 196 244 174 244 142 C244 94 210 58 160 58 Z" stroke-width="6"/>
+      <path class="cb-bulb-filament" d="M138 248 L142 174 M182 248 L178 174 M142 174 Q148 152 154 172 Q160 152 166 172 Q172 152 178 174" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+      <rect x="124" y="248" width="72" height="16" rx="4" fill="#334155" stroke="#64748b" stroke-width="2.5"/>
+      <rect x="128" y="266" width="64" height="14" rx="4" fill="#273244" stroke="#64748b" stroke-width="2.5"/>
+      <path d="M138 280 L182 280 L172 296 L148 296 Z" fill="#1e293b" stroke="#64748b" stroke-width="2.5"/>
+    </svg>
+    <div class="cb-splash-wordmark">Conveyor Belt</div>
+    <div class="cb-splash-track"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  </div>
+
   <div class="app-shell">
     <!-- Top Studio Header -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">SC</div>
+        <div class="brand-mark" aria-hidden="true">CB</div>
         <div class="brand-text">
-          <span class="brand-name">SlideCast Studio</span>
-          <span class="brand-sub">Local Narrated Video Pipeline</span>
+          <span class="brand-name">Conveyor Belt</span>
+          <span class="brand-sub">Narrated Epiphany Video Studio</span>
         </div>
       </div>
 
@@ -229,11 +259,21 @@
                   <span>Burn in synchronized captions (SRT)</span>
                 </label>
               </div>
+
+              <div class="field checkbox-field">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="render-intro-toggle" checked />
+                  <span>Include "Conveyor Belt" intro splash &amp; jingle (2.6s)</span>
+                </label>
+              </div>
             </div>
 
-            <div class="render-cta">
+            <div class="render-cta" style="display:flex;flex-direction:column;gap:10px;">
               <button type="button" class="btn btn-primary btn-lg" id="btn-render-video">
                 Generate MP4 Video
+              </button>
+              <button type="button" class="btn btn-secondary" id="btn-preview-intro">
+                Preview Intro Splash &amp; Jingle
               </button>
             </div>
 

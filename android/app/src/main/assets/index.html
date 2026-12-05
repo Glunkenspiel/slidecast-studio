@@ -169,10 +169,14 @@
     <section class="panel" id="stage-3">
       <div class="card">
         <h2 id="r-title">Ready to Render On Device</h2>
-        <p class="sub" id="r-summary">100% offline Android TTS + 1080p WebView + Hardware MediaCodec H.264/AAC.</p>
+        <p class="sub" id="r-summary">Gemini Studio / Google HD WaveNet TTS + 1080p Slides + Hardware MediaCodec H.264/AAC.</p>
         <div class="field">
-          <label>On-Device Android Voice</label>
-          <select id="voice-sel"></select>
+          <label>Narrator Voice (Gemini Studio AI or Google HD WaveNet)</label>
+          <div class="row" style="align-items:center;">
+            <select id="voice-sel" style="flex:2.2;"></select>
+            <button type="button" class="btn btn-s btn-sm" id="btn-audition" style="flex:0.8;padding:10px 8px;">Audition</button>
+          </div>
+          <audio id="aud-player" class="hidden"></audio>
         </div>
         <div class="field">
           <label><span>Crossfade</span><span class="mono" id="xf-lbl">0.45s</span></label>
@@ -214,14 +218,14 @@
   <!-- SETTINGS MODAL -->
   <div class="modal-bg hidden" id="modal-settings">
     <div class="modal">
-      <h2>Embedded Gemini Settings</h2>
-      <p class="sub">Optional — only needed for Option A. Leave blank if you paste JSON from the standalone Gemini app.</p>
+      <h2>Gemini Studio Settings</h2>
+      <p class="sub">Add your Gemini API Key to unlock Option A Storyboard Generation AND Gemini Studio AI Narrator Voices (Kore, Charon, Fenrir, Aoede).</p>
       <div class="field">
         <label>Gemini API Key</label>
         <input type="password" id="set-key" placeholder="AIza..." />
       </div>
       <div class="field">
-        <label>Model</label>
+        <label>Storyboard Model</label>
         <input type="text" id="set-model" value="gemini-3.5-flash" />
       </div>
       <div class="row">
@@ -247,6 +251,14 @@
     clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), 3400);
   }
 
+  function populateVoices(voices, recommended) {
+    $('voice-sel').innerHTML = (voices || []).map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('');
+    if (recommended) {
+      $('voice-sel').value = recommended;
+      state.voice = recommended;
+    }
+  }
+
   function setStage(n) {
     [1,2,3].forEach(i => {
       $(`stage-${i}`).classList.toggle('active', i === n);
@@ -266,8 +278,19 @@
       state.sample = d.sample_deck;
       $('set-key').value = d.api_key || '';
       $('set-model').value = d.model || 'gemini-3.5-flash';
-      $('voice-sel').innerHTML = (d.voices || []).map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('');
+      populateVoices(d.voices, d.recommended_voice);
       if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
+    } else if (ev.type === 'voices_updated') {
+      populateVoices(d.voices, d.recommended);
+    } else if (ev.type === 'audition_result') {
+      $('btn-audition').disabled = false; $('btn-audition').textContent = 'Audition';
+      if (d.ok) {
+        const aud = $('aud-player');
+        aud.src = `${d.audio_url}?t=${Date.now()}`;
+        aud.play().catch(() => {});
+      } else {
+        toast(d.error || 'Audition failed.');
+      }
     } else if (ev.type === 'generate_result') {
       $('btn-gen').disabled = false; $('btn-gen').textContent = 'Generate with Gemini API';
       if (d.ok) { state.plan = d.plan; setStage(2); toast(`Generated ${d.plan.slides.length} epiphany slides!`); }
@@ -290,7 +313,7 @@
         $('v-path').textContent = `Saved to ${d.saved_path} (${fmtSec(d.duration_sec)})`;
         $('v-player').src = `${d.video_url}?t=${Date.now()}`;
         $('v-player').load();
-        toast('1080p MP4 rendered and saved to Movies/SlideCastStudio!');
+        toast('1080p MP4 rendered and saved to Movies/ConveyorBelt!');
       } else {
         const errMsg = d.error || 'Render failed.';
         $('p-stage').textContent = 'Render Failed';
@@ -465,6 +488,10 @@
   };
   $('btn-to-render').onclick = () => setStage(3);
   $('btn-back-edit').onclick = () => setStage(2);
+  $('btn-audition').onclick = () => {
+    $('btn-audition').disabled = true; $('btn-audition').textContent = '...';
+    AndroidStudio.auditionVoice($('voice-sel').value || 'default');
+  };
   $('btn-render').onclick = () => {
     state.logs = [];
     $('prog-wrap').classList.remove('hidden');

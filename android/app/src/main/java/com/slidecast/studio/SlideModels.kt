@@ -110,67 +110,97 @@ data class PresentationPlan(
         }
 
         val SAMPLE_DECK = PresentationPlan(
-            deckTitle = "Stop Editing Timelines: On-Device Epiphany Videos",
+            deckTitle = "The AI Conveyor Belt: Moving from Manual Craftwork to Autonomous Orchestration",
             slides = listOf(
                 EpiphanySlide(
                     slideNumber = 1,
-                    title = "The Opening Mental Shift",
+                    title = "The Meta-Hook",
                     layoutType = "title",
-                    familiarAnchor = "Most creators assume narrated presentation videos require desktop timelines and hours of manual syncing.",
-                    cognitiveTension = "Every late script tweak breaks the timeline, forcing retakes, re-timing, and caption repairs.",
-                    visualReframe = "Treat your presentation like structured code—edit the story on your phone and render 1080p MP4 on device.",
-                    screenHeadline = "Stop Editing Timelines. Direct the Story.",
+                    familiarAnchor = "Viewers assume polished executive videos require days of manual slide design, scriptwriting, and timeline editing.",
+                    cognitiveTension = "Hand-assembling every deliverable treats human experts like manual laborers instead of decision-makers.",
+                    visualReframe = "You are watching the output of an autonomous AI conveyor belt right now.",
+                    screenHeadline = "Stop Hand-Building. Start Running the Belt.",
                     screenVisualElements = listOf(
-                        "100% On-Device Mastering",
-                        "Tension-to-Flip Blueprint",
-                        "Zero Desktop Required"
+                        "Zero manual slide layout",
+                        "Zero timeline dragging",
+                        "Built live on this pipeline"
                     ),
-                    narrationScript = "If you have ever built a narrated presentation video, you know the routine. You record voice takes, export static slides, drag clips onto a timeline, and manually align captions. It feels normal until one sentence changes and the whole timeline unravels. Here is the shift: treat your video like a structured story blueprint. Direct the tension and the metaphor, and let your phone render every slide, voiceover, crossfade, and caption natively."
+                    narrationScript = "Take a close look at the video you are watching right now. Normally, a five-minute presentation with custom visuals, structured pacing, and synchronized narration takes days of tedious assembly in slide decks and video editors. You write a draft, format boxes, record audio, and drag clips onto a timeline. That manual grind feels like real work, so we rarely question it. Here is the twist: nobody hand-built these slides, recorded this voice, or stitched this video together. A single theme was dropped onto an AI conveyor belt, and specialized digital stations built the entire presentation automatically. Today, let’s pull back the curtain on how this conveyor belt works—and how it changes your role forever."
                 ),
                 EpiphanySlide(
                     slideNumber = 2,
-                    title = "The Timeline Trap",
+                    title = "The Trap of Digital Craftwork",
                     layoutType = "before-after-flip",
-                    familiarAnchor = "Linear editors force you to lock your script before you ever hear the pacing or see the visuals together.",
-                    cognitiveTension = "Because late edits feel painful, you ship your first rough framing instead of your sharpest insight.",
-                    visualReframe = "Decouple thinking from rendering: when slides live as JSON, rewriting an epiphany takes ten seconds.",
-                    screenHeadline = "Linear Timelines Punish Late Clarity",
+                    familiarAnchor = "Knowledge workers pride themselves on crafting every report, deck, and email from a blank page.",
+                    cognitiveTension = "Spending eighty percent of your week on formatting and assembly starves you of time for actual strategic judgment.",
+                    visualReframe = "19th-Century Artisan vs. Modern Industrial Line",
+                    screenHeadline = "Escape the Digital Artisan Trap",
                     screenVisualElements = listOf(
-                        "Edit Words, Not Clips",
-                        "Auto-Synced Crossfades",
-                        "Burned-In Captions"
+                        "80% wasted on manual assembly",
+                        "Blank pages bottleneck human insight",
+                        "Flip: Automate assembly, keep judgment"
                     ),
-                    narrationScript = "In a traditional editor, once audio is recorded and sliced onto a timeline, changing your mind hurts. So even when a sharper framing hits you halfway through, you leave the weaker version alone just to avoid re-recording. Now flip the model. When every slide, metaphor, and script lives as clean structured data, late clarity becomes free—edit one line and re-render cleanly in seconds."
+                    narrationScript = "Most knowledge workers still operate like nineteenth-century artisans. Every time a new project lands on your desk, you open a blank screen and hand-carve the deliverable from scratch. Even if you use a chatbot to brainstorm a few bullet points, you still spend eighty percent of your energy copying, pasting, formatting, and stitching pieces together. That feels productive because your hands stay busy, yet it is a massive hidden bottleneck. When you spend all day assembling raw materials, you have zero bandwidth left for high-level strategy. The moment you separate thinking from assembly, everything flips. Humans shouldn't be hammering bolts; humans should decide what the factory builds."
                 ),
                 EpiphanySlide(
                     slideNumber = 3,
-                    title = "The Pocket Conductor",
+                    title = "What a Conveyor Belt Actually Is",
                     layoutType = "conductor-network",
-                    familiarAnchor = "Creators bounce between four separate apps for scripting, voiceovers, slide design, and video export.",
-                    cognitiveTension = "Context switching drains your creative focus on mechanics instead of the viewer's aha moment.",
-                    visualReframe = "Step off the assembly line: your phone conducts three native engines in concert.",
-                    screenHeadline = "You Conduct. Three Engines Execute.",
+                    familiarAnchor = "People treat AI like a single chat window where they beg one assistant to do everything at once.",
+                    cognitiveTension = "Monolithic prompts break down on complex workflows, forcing humans back into manual glue work between tools.",
+                    visualReframe = "Single Chatbot vs. Deterministic Multi-Station Pipeline",
+                    screenHeadline = "One Prompt. Four Autonomous Stations.",
                     screenVisualElements = listOf(
-                        "On-Device Neural TTS",
-                        "1080p HTML/CSS Slides",
-                        "Hardware H.264 Muxer"
+                        "Station 1: Structured Storyboard",
+                        "Station 2: Visual & Voice Synthesis",
+                        "Station 3: Automated Video Assembly"
                     ),
-                    narrationScript = "Doing everything manually forces you to juggle writing, voice acting, slide design, and encoding all at once. The real breakthrough is stepping into the conductor role. You own the tension, the metaphor, and the final words. On your tap, Android text-to-speech synthesizes narration, offscreen WebView captures crisp 1080p slides, and hardware MediaCodec masters your share-ready MP4."
+                    narrationScript = "When most people hear AI, they picture a single chat box where you type a prompt and hope for magic. That approach collapses the moment a task requires multiple steps, forcing you right back into manual glue work. An AI conveyor belt works completely differently. Instead of one generalist bot, it connects specialized stations in a deterministic pipeline. For this exact video, Station One converted raw ideas into a strict data schema. Station Two rendered high-contrast visuals and synthesized natural narration. Station Three measured the audio length and welded the final video together automatically. Data flows smoothly from station to station without a single copy-paste."
                 ),
                 EpiphanySlide(
                     slideNumber = 4,
-                    title = "Ship Your First Deck",
-                    layoutType = "action-roadmap",
-                    familiarAnchor = "Teams default to flat bullet summaries that inform briefly but never shift how viewers think.",
-                    cognitiveTension = "Information without tension is forgotten in minutes, no matter how clean the slides look.",
-                    visualReframe = "Anchor the habit, expose the hidden trap, flip the mental model visually, and hit render.",
-                    screenHeadline = "Three Steps to Epiphany Videos",
+                    title = "Decision Deferral on the Line",
+                    layoutType = "threshold-radar",
+                    familiarAnchor = "Managers and creators feel responsible for inspecting and approving every tiny detail of a deliverable.",
+                    cognitiveTension = "Micro-managing low-risk formatting and pacing decisions slows execution to a crawl without improving quality.",
+                    visualReframe = "Micromanaging Every Bolt vs. High-Leverage Quality Gates",
+                    screenHeadline = "Defer Routine Rules. Guard the Gates.",
                     screenVisualElements = listOf(
-                        "Import or Generate JSON",
-                        "Sharpen Each Visual Flip",
-                        "Render & Share MP4"
+                        "Defer: Pacing, layout, audio sync",
+                        "Audit: Strategic framing and truth",
+                        "Intervene only at quality gates"
                     ),
-                    narrationScript = "Put this three-step loop to work right now. Generate a storyboard with your Gemini API key—or paste JSON straight from the standalone Gemini app. Review and sharpen each tension-to-flip card with live 1080p previews. Then tap Render to build a crisp, narrated, captioned MP4 right on your device."
+                    narrationScript = "You would never stand on a modern automotive assembly line inspecting every single screw by hand—you would halt the entire factory. Yet in office work, we micromanage every font size, transition timing, and routine approval. A conveyor belt runs on decision deferral. Low-risk, repeatable execution rules—like matching slide duration to voiceover pacing—are deferred entirely to the pipeline. Human attention is reserved strictly for high-leverage quality gates. Before this video rendered, a human reviewed the storyboard cards, sharpened the core metaphors, and clicked approve. You stop being a traffic cop waving every car through and become the air-traffic controller watching only for collisions."
+                ),
+                EpiphanySlide(
+                    slideNumber = 5,
+                    title = "From Assembler to Line Architect",
+                    layoutType = "value-inversion",
+                    familiarAnchor = "Career value has long been measured by how fast an individual can personally produce deliverables.",
+                    cognitiveTension = "When automated pipelines produce finished work in minutes, raw execution speed drops to zero marginal value.",
+                    visualReframe = "Factory Line Worker vs. Industrial Line Architect",
+                    screenHeadline = "Your New Title: Line Architect",
+                    screenVisualElements = listOf(
+                        "Declining: Manual formatting & drafting",
+                        "Rising: Schema & guardrail design",
+                        "Design the system once, run forever"
+                    ),
+                    narrationScript = "As conveyor belts take over repetitive cognitive assembly, the value of human skills inverts overnight. Being the fastest slide builder or quickest copy-paster no longer gives you an edge when an automated pipeline finishes the job in seconds. What becomes priceless is system design. You shift from being a worker standing on the line to the industrial architect who designs the line itself. Your job is to define the structured schemas, set the ethical and quality guardrails, and spot edge cases before they scale. You design the conveyor belt once, refine its rules, and let it multiply your output indefinitely."
+                ),
+                EpiphanySlide(
+                    slideNumber = 6,
+                    title = "Your Next Move",
+                    layoutType = "action-roadmap",
+                    familiarAnchor = "Teams wait for massive enterprise software rollouts before changing how they handle daily work.",
+                    cognitiveTension = "Waiting for permission leaves your team trapped in manual busywork while agile competitors automate.",
+                    visualReframe = "Audit One Hand-Built Workflow This Week",
+                    screenHeadline = "Build Your First Conveyor Belt",
+                    screenVisualElements = listOf(
+                        "1. Spot one repetitive hand-built task",
+                        "2. Define strict inputs and guardrails",
+                        "3. Automate assembly, keep the gate"
+                    ),
+                    narrationScript = "Remember: this entire five-minute briefing—from storyboard logic to visual layout and voice synthesis—came off an AI conveyor belt in minutes rather than days. Not because the technology is magic, but because the workflow was engineered to pass structured work forward without human friction. You do not need a massive corporate overhaul to start. Look at your calendar this week and pick one recurring deliverable you still build by hand—whether it is status reports, client briefs, or training decks. Map out the repeatable steps, defer the routine assembly to an automated pipeline, and keep your energy for the final quality gate. Which workflow on your desk will you put on the belt first?"
                 )
             )
         )

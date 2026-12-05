@@ -215,4 +215,119 @@ Keep slide_number = ${slide.slideNumber}.
             .getJSONObject(0)
             .getString("text")
     }
+
+    suspend fun synthesizeSpeech(
+        apiKey: String,
+        voiceName: String,
+        text: String,
+        outWav: java.io.File
+    ): SynthesizedAudio = withContext(Dispatchers.IO) {
+        require(apiKey.isNotBlank()) { "Gemini Studio voices require a Gemini API Key in API Settings (or select a Google HD WaveNet voice below)." }
+
+        val cleanText = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "Thank you for watching." }
+        val model = "gemini-2.5-flash-preview-tts"
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+
+        val body = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", cleanText)))
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("responseModalities", JSONArray().put("AUDIO"))
+                put("speechConfig", JSONObject().apply {
+                    put("voiceConfig", JSONObject().apply {
+                        put("prebuiltVoiceConfig", JSONObject().apply {
+                            put("voiceName", voiceName.removePrefix("gemini:").ifBlank { "Kore" })
+                        })
+                    })
+                })
+            })
+        }
+
+        var lastError: Exception? = null
+        var rawAudioBytes: ByteArray? = null
+        var mimeType = "audio/L16;rate=24000"
+
+        for (attempt in 1..3) {
+            try {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 20_000
+                    readTimeout = 90_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                conn.disconnect()
+
+                if (code !in 200..299) {
+                    val errMsg = runCatching {
+                        JSONObject(responseText).getJSONObject("error").getString("message")
+                    }.getOrDefault("HTTP $code")
+                    if ((code == 429 || code >= 500) && attempt < 3) {
+                        kotlinx.coroutines.delay(1_500L * attempt)
+                        continue
+                    }
+                    throw RuntimeException("Gemini TTS error: $errMsg")
+                }
+
+                val inlineData = JSONObject(responseText)
+                    .getJSONArray("candidates")
+                    .getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getJSONObject("inlineData")
+
+                mimeType = inlineData.optString("mimeType", "audio/L16;rate=24000")
+                val b64 = inlineData.getString("data")
+                rawAudioBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                break
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt < 3) kotlinx.coroutines.delay(1_200L * attempt)
+            }
+        }
+
+        val decoded = rawAudioBytes ?: throw (lastError ?: RuntimeException("Gemini TTS returned no audio."))
+        val isWavHeader = decoded.size >= 12 &&
+            String(decoded, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(decoded, 8, 4, Charsets.US_ASCII) == "WAVE"
+
+        if (isWavHeader || mimeType.startsWith("audio/wav", ignoreCase = true)) {
+            outWav.parentFile?.mkdirs()
+            outWav.writeBytes(decoded)
+            val wav = AndroidTtsEngine.parseWavBytes(decoded)
+            SynthesizedAudio(
+                wavFile = outWav,
+                sampleRate = wav.sampleRate,
+                channels = wav.channels,
+                pcmBytes = wav.pcmBytes,
+                durationSec = wav.durationSec,
+                cues = AndroidTtsEngine.buildProportionalCues(cleanText, wav.durationSec)
+            )
+        } else {
+            val sampleRate = Regex("rate=(\\d+)")
+                .find(mimeType)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?: 24000
+            val alignedPcm = if (decoded.size % 2 == 0) decoded else decoded.copyOf(decoded.size - 1)
+            AndroidTtsEngine.writeWavFile(outWav, alignedPcm, sampleRate, 1)
+            val durationSec = maxOf(0.4, alignedPcm.size.toDouble() / (sampleRate * 2))
+            SynthesizedAudio(
+                wavFile = outWav,
+                sampleRate = sampleRate,
+                channels = 1,
+                pcmBytes = alignedPcm,
+                durationSec = durationSec,
+                cues = AndroidTtsEngine.buildProportionalCues(cleanText, durationSec)
+            )
+        }
+    }
 }

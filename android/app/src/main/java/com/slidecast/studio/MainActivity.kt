@@ -121,12 +121,14 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun loadInitAsync() {
             scope.launch {
-                val voices = ttsEngine.listVoicesJson()
+                val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+                val voiceData = ttsEngine.listVoicesJson(apiKey.isNotBlank())
                 val savedDeck = prefs.getString("saved_deck", null)
                 val payload = JSONObject().apply {
-                    put("voices", voices)
+                    put("voices", voiceData.getJSONArray("voices"))
+                    put("recommended_voice", voiceData.getString("recommended"))
                     put("sample_deck", PresentationPlan.SAMPLE_DECK.toJson())
-                    put("api_key", prefs.getString("gemini_api_key", ""))
+                    put("api_key", apiKey)
                     put("model", prefs.getString("gemini_model", "gemini-3.5-flash"))
                     put("has_saved_deck", !savedDeck.isNullOrBlank())
                 }
@@ -136,10 +138,40 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun saveSettings(apiKey: String, model: String) {
+            val trimmedKey = apiKey.trim()
             prefs.edit()
-                .putString("gemini_api_key", apiKey.trim())
+                .putString("gemini_api_key", trimmedKey)
                 .putString("gemini_model", model.trim().ifBlank { "gemini-3.5-flash" })
                 .apply()
+            scope.launch {
+                val voiceData = ttsEngine.listVoicesJson(trimmedKey.isNotBlank())
+                emitJsEvent("voices_updated", voiceData)
+            }
+        }
+
+        @JavascriptInterface
+        fun auditionVoice(voiceId: String) {
+            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            scope.launch {
+                val sampleText = "Welcome to Conveyor Belt. Ideas in motion, narrated cleanly and naturally."
+                val outWav = File(rendersDir, "voice_audition.wav")
+                try {
+                    if (voiceId.startsWith("gemini:")) {
+                        GeminiClient.synthesizeSpeech(apiKey, voiceId, sampleText, outWav)
+                    } else {
+                        ttsEngine.synthesizeSlide(sampleText, voiceId, outWav)
+                    }
+                    emitJsEvent("audition_result", JSONObject().apply {
+                        put("ok", true)
+                        put("audio_url", "https://appassets.androidplatform.net/renders/voice_audition.wav")
+                    })
+                } catch (t: Throwable) {
+                    emitJsEvent("audition_result", JSONObject().apply {
+                        put("ok", false)
+                        put("error", t.message ?: "Voice audition failed.")
+                    })
+                }
+            }
         }
 
         @JavascriptInterface
@@ -159,7 +191,7 @@ class MainActivity : AppCompatActivity() {
         fun copyStandalonePrompt(theme: String, storyAngle: String, durationMinutes: Double): String {
             val prompt = GeminiClient.buildStandalonePrompt(theme, storyAngle, durationMinutes)
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("SlideCast Epiphany Prompt", prompt))
+            cm.setPrimaryClip(ClipData.newPlainText("Conveyor Belt Epiphany Prompt", prompt))
             return prompt
         }
 
@@ -244,6 +276,7 @@ class MainActivity : AppCompatActivity() {
             crossfadeSec: Double,
             includeIntro: Boolean
         ) {
+            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
             scope.launch {
                 val jobId = UUID.randomUUID().toString().take(8)
                 val workDir = File(cacheDir, "work_$jobId").apply { mkdirs() }
@@ -261,16 +294,22 @@ class MainActivity : AppCompatActivity() {
                     val plan = PresentationPlan.parseJson(planJson)
                     val slides = plan.slides
                     val total = slides.size
+                    val useGeminiTts = voiceId.startsWith("gemini:")
+                    val ttsStageLabel = if (useGeminiTts) "Gemini Studio TTS" else "Google Neural TTS"
 
-                    // 1. On-device Android TTS synthesis
-                    progress(5, "On-Device TTS", "Synthesizing narration for $total slides...")
+                    // 1. Synthesize narration (Gemini Studio AI TTS or Google Speech Services HD WaveNet)
+                    progress(5, ttsStageLabel, "Synthesizing narration for $total slides...")
                     val slideAudioClips = mutableListOf<SynthesizedAudio>()
                     for ((idx, slide) in slides.withIndex()) {
                         val wavFile = File(workDir, "slide_${idx + 1}.wav")
-                        val clip = ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
+                        val clip = if (useGeminiTts) {
+                            GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile)
+                        } else {
+                            ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
+                        }
                         slideAudioClips.add(clip)
                         val pct = 5 + ((idx + 1) * 28 / total)
-                        progress(pct, "On-Device TTS", "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
+                        progress(pct, ttsStageLabel, "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                     }
 
                     // 2. Capture 1920x1080 Bitmaps via offscreen WebView (+ optional Conveyor Belt intro)

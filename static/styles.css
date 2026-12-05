@@ -720,6 +720,51 @@ input[type="range"] {
   font-size: 12.5px;
 }
 
+/* Epiphany 4-Step Blueprint */
+.epiphany-blueprint {
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.blueprint-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.blueprint-step {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.blueprint-step label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.blueprint-step textarea {
+  font-size: 13px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+
+.limit-ok {
+  color: var(--success);
+}
+
+.limit-over {
+  color: var(--danger);
+}
+
 /* Stage 3: Render Video */
 .render-grid {
   display: grid;

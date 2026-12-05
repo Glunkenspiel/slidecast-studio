@@ -6,9 +6,9 @@ A complete, self-contained local web application that turns a theme and story in
 
 - **Backend**: Python 3 + FastAPI + Uvicorn
 - **Frontend**: Single-page dark-mode Studio UI (HTML / CSS / Vanilla JS) served directly by FastAPI
-- **Storyboard & Script AI**: `google-genai` SDK (`gemini-3.5-flash`) with strict Pydantic Structured Outputs
+- **Storyboard & Script AI**: `google-genai` SDK (`gemini-3.5-flash`) with strict `EpiphanySlide` Pydantic Structured Outputs engineered around a 4-step **Tension-to-Flip** framework (`familiar_anchor` → `cognitive_tension` → `visual_reframe` → `screen_headline` + `narration_script`)
 - **Neural Text-to-Speech**: `edge-tts` (free, instant neural voices + word-level SRT captions) with optional Google Cloud TTS when `GOOGLE_APPLICATION_CREDENTIALS` is set
-- **Slide Rendering**: `playwright` Chromium capturing crisp 1920×1080 HTML/CSS slides across 5 layout types (`title`, `split-comparison`, `flowchart`, `two-column-table`, `numbered-steps`)
+- **Slide Rendering**: `playwright` Chromium capturing crisp 1920×1080 HTML/CSS slides across 6 epiphany layouts (`title`, `before-after-flip`, `threshold-radar`, `conductor-network`, `value-inversion`, `action-roadmap`)
 - **Video Mastering**: `ffmpeg` assembling slides, smooth crossfades (`xfade`), normalized AAC narration, and burned-in captions into a web-ready H.264 MP4
 
 ## Quick Start

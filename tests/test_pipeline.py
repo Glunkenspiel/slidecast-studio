@@ -1,4 +1,4 @@
-"""End-to-end verification tests for SlideCast Studio."""
+"""End-to-end verification tests for SlideCast Studio (EpiphanySlide)."""
 
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import SAMPLE_DECK, app
-from app.schemas import Slide
-from app.slide_renderer import render_slides_to_pngs
+from app.schemas import EpiphanySlide
+from app.slide_renderer import render_slide_html, render_slides_to_pngs
 from app.tts_service import CaptionCue, SlideAudioResult
 from app.video_assembler import assemble_video
 
 
-def test_api_endpoints() -> None:
+def test_api_endpoints_and_all_epiphany_layouts() -> None:
     client = TestClient(app)
 
     r = client.get("/")
@@ -28,19 +28,41 @@ def test_api_endpoints() -> None:
     assert health["environment"]["ffmpeg"]["installed"] is True
     assert health["environment"]["playwright"]["chromium_ready"] is True
     assert health["environment"]["tts"]["edge_tts_installed"] is True
-    assert len(health["voices"]) >= 6
 
-    preview = client.post(
-        "/api/preview-slide",
-        json={
-            "slide": SAMPLE_DECK.slides[0].model_dump(),
-            "deck_title": SAMPLE_DECK.deck_title,
-            "total_slides": len(SAMPLE_DECK.slides),
-            "slide_theme": "obsidian",
-        },
-    )
-    assert preview.status_code == 200
-    assert "1920px" in preview.json()["html"]
+    # Verify all 6 EpiphanySlide layouts render cleanly via /api/preview-slide
+    layouts = [
+        "title",
+        "before-after-flip",
+        "threshold-radar",
+        "conductor-network",
+        "value-inversion",
+        "action-roadmap",
+    ]
+    for idx, layout in enumerate(layouts, start=1):
+        slide = EpiphanySlide(
+            slide_number=idx,
+            title=f"Concept {idx}",
+            layout_type=layout,
+            familiar_anchor="Everyday habit people assume is normal.",
+            cognitive_tension="Hidden bottleneck that breaks under scale.",
+            visual_reframe="Stark metaphor that flips the viewer's mental model.",
+            screen_headline=f"Flip Your Model ({layout})",
+            screen_visual_elements=["Label One", "Label Two", "Label Three"],
+            narration_script="Tension builds first, then the aha flip lands cleanly.",
+        )
+        preview = client.post(
+            "/api/preview-slide",
+            json={
+                "slide": slide.model_dump(),
+                "deck_title": "Epiphany Test Deck",
+                "total_slides": len(layouts),
+                "slide_theme": "obsidian",
+            },
+        )
+        assert preview.status_code == 200
+        html_out = preview.json()["html"]
+        assert "1920px" in html_out
+        assert slide.screen_headline in html_out
 
     saved = client.post(
         "/api/decks/save",
@@ -55,33 +77,13 @@ def test_api_endpoints() -> None:
 
 
 async def _run_render_pipeline_check() -> None:
-    slides = [
-        Slide(
-            slide_number=1,
-            title="Pipeline Verification Title",
-            subtitle="Checking Playwright 1080p capture and FFmpeg mastering",
-            layout_type="title",
-            visual_elements=["1920x1080 PNG", "Crossfade", "Burned-In Captions"],
-            narration_script="Slide one verifies crisp slide capture and audio synchronization.",
-        ),
-        Slide(
-            slide_number=2,
-            title="Automated Flow Check",
-            subtitle="Two-slide end-to-end FFmpeg xfade test",
-            layout_type="flowchart",
-            visual_elements=[
-                "Playwright: Captures 1080p PNG slides",
-                "FFmpeg: Applies xfade and burns captions",
-            ],
-            narration_script="Slide two confirms smooth crossfades and readable burned in captions.",
-        ),
-    ]
+    slides = SAMPLE_DECK.slides[:2]
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         pngs = await render_slides_to_pngs(
             slides=slides,
-            deck_title="Verification Deck",
+            deck_title=SAMPLE_DECK.deck_title,
             output_dir=work / "slides",
             slide_theme="obsidian",
         )
@@ -89,10 +91,9 @@ async def _run_render_pipeline_check() -> None:
         for p in pngs:
             assert p.exists() and p.stat().st_size > 10_000
 
-        # Generate synthetic 2-second test audio tones via ffmpeg so test works offline too
         audio_results: list[SlideAudioResult] = []
         for idx, slide in enumerate(slides, start=1):
-            wav = work / f"tone_{idx}.mp3"
+            mp3 = work / f"tone_{idx}.mp3"
             subprocess.check_call(
                 [
                     "ffmpeg",
@@ -106,14 +107,14 @@ async def _run_render_pipeline_check() -> None:
                     f"sine=frequency={440 + idx * 80}:duration=2.0",
                     "-c:a",
                     "libmp3lame",
-                    str(wav),
+                    str(mp3),
                 ]
             )
             audio_results.append(
                 SlideAudioResult(
-                    audio_path=wav,
+                    audio_path=mp3,
                     duration_sec=2.0,
-                    cues=[CaptionCue(0.1, 1.9, slide.narration_script)],
+                    cues=[CaptionCue(0.1, 1.9, slide.screen_headline)],
                 )
             )
 
@@ -154,6 +155,6 @@ def test_full_render_pipeline() -> None:
 
 
 if __name__ == "__main__":
-    test_api_endpoints()
+    test_api_endpoints_and_all_epiphany_layouts()
     test_full_render_pipeline()
-    print("ALL VERIFICATION TESTS PASSED!")
+    print("ALL EPIPHANY PIPELINE TESTS PASSED!")

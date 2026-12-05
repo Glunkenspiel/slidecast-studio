@@ -18,13 +18,13 @@ from fastapi.staticfiles import StaticFiles
 from app.env_check import get_environment_status
 from app.gemini_service import generate_presentation_plan, regenerate_single_slide
 from app.schemas import (
+    EpiphanySlide,
     GenerateRequest,
     PresentationPlan,
     RegenerateSlideRequest,
     RenderRequest,
     RenderSlidePreviewRequest,
     SaveDeckRequest,
-    Slide,
     VoicePreviewRequest,
 )
 from app.slide_renderer import render_slide_html, render_slides_to_pngs
@@ -45,79 +45,95 @@ for _d in (DECKS_DIR, RENDERS_DIR, PREVIEWS_DIR):
 
 
 SAMPLE_DECK = PresentationPlan(
-    deck_title="How Local AI Video Pipelines Replace Manual Editing",
+    deck_title="Stop Editing Timelines: The Conductor Shift in Video Creation",
     slides=[
-        Slide(
+        EpiphanySlide(
             slide_number=1,
-            title="From Story to Broadcast MP4 in Minutes",
-            subtitle="Automating narrated presentation videos with Gemini, Neural TTS, Playwright, and FFmpeg",
+            title="The Opening Mental Shift",
             layout_type="title",
-            visual_elements=[
-                "Zero Timeline Editing",
-                "1080p HTML/CSS Slides",
-                "Synced Neural Narration",
+            familiar_anchor="Most creators assume polished presentation videos require hours of recording voiceovers and dragging clips on a timeline.",
+            cognitive_tension="Every time a single talking point changes, the entire timeline unravels—forcing retakes, re-timing, and caption fixes.",
+            visual_reframe="Treat your video like structured code, not fragile clay: edit the story once and let the studio re-master every frame.",
+            screen_headline="Stop Editing Timelines. Direct the Story.",
+            screen_visual_elements=[
+                "Zero Timeline Dragging",
+                "Structured Story Blueprint",
+                "Instant 1080p Mastering",
             ],
             narration_script=(
-                "Creating a polished presentation video usually means hours of recording audio, "
-                "exporting slides, dragging clips onto a timeline, and fixing captions by hand. "
-                "In this brief walkthrough, we will see how a self-contained local studio turns a simple "
-                "story brief into a crisp, narrated 1080p MP4 in minutes, while keeping you firmly in control "
-                "of every word and visual before a single frame is rendered."
+                "If you have ever built a narrated presentation video, you know the routine. You record your "
+                "voiceover in takes, export static slides, drag every clip onto a timeline, and manually align "
+                "captions. It feels normal—until a stakeholder asks you to change one sentence on slide three. "
+                "Suddenly, the timing cascades out of sync and an hour vanishes into tedious cleanup. "
+                "Here is the shift: a presentation video is not a fragile timeline to sculpt by hand. "
+                "It is a structured story you direct, while a local pipeline renders every voice, slide, and caption on demand."
             ),
         ),
-        Slide(
+        EpiphanySlide(
             slide_number=2,
-            title="Manual Video Editing vs. Automated Studio Pipeline",
-            subtitle="Why code-driven rendering eliminates tedious rework when scripts change",
-            layout_type="split-comparison",
-            visual_elements=[
-                "Manual recording & retakes | Instant neural voice synthesis in seconds",
-                "Static slide exports | Live HTML/CSS templates at native 1080p",
-                "Hand-timed timeline clips | Auto-synced crossfades & burned-in captions",
-                "Painful late-stage edits | Edit one sentence and re-render cleanly",
+            title="The Timeline Trap",
+            layout_type="before-after-flip",
+            familiar_anchor="We treat video production as linear assembly—recording audio first, then gluing visuals and subtitles underneath.",
+            cognitive_tension="Linear assembly couples your thinking to your pixels, so late clarity feels expensive and gets skipped.",
+            visual_reframe="Decouple story from rendering: when slides and narration live as JSON, iteration becomes free.",
+            screen_headline="Linear Timelines Punish Late Clarity",
+            screen_visual_elements=[
+                "Edit Text, Not Clips",
+                "Auto-Synced Crossfades",
+                "Zero Re-Recording Tax",
             ],
             narration_script=(
-                "In a traditional workflow, changing a single talking point late in the process means "
-                "re-recording your voiceover, re-aligning slide transitions, and re-checking every subtitle. "
-                "With a structured local pipeline, your deck lives as clean data. You tweak a headline or "
-                "tighten a paragraph, preview the slide immediately, and let the renderer rebuild the exact "
-                "audio timing, smooth crossfades, and captions automatically."
+                "In a traditional video editor, you lock your script before you ever see the final rhythm. "
+                "Why? Because once audio is recorded and sliced onto a timeline, changing your mind hurts. "
+                "So even when you spot a sharper framing halfway through, you leave the weaker version in place "
+                "just to avoid re-recording. That hidden friction quietly caps the quality of every deck you ship. "
+                "Now flip the model. When your slides, metaphors, and narration live as editable structured data, "
+                "tweaking a headline or rewriting a transition costs seconds—and the renderer recalculates every crossfade automatically."
             ),
         ),
-        Slide(
+        EpiphanySlide(
             slide_number=3,
-            title="Four-Stage Local Production Architecture",
-            subtitle="Each tool handles the exact job it does best with zero proprietary lock-in",
-            layout_type="flowchart",
-            visual_elements=[
-                "Structured Brief: Gemini generates JSON slides and natural scripts",
-                "Human Review: Edit bullets, layouts, and pacing live in the browser",
-                "Asset Synthesis: Edge TTS builds audio & Playwright captures PNGs",
-                "FFmpeg Mastering: Crossfades and burned-in captions assemble the MP4",
+            title="The Conductor Architecture",
+            layout_type="conductor-network",
+            familiar_anchor="Solo creators try to be writer, voice actor, graphic designer, and video editor all at once.",
+            cognitive_tension="Context-switching across four manual crafts burns energy on mechanics instead of the audience's insight.",
+            visual_reframe="Step off the assembly line and take the podium: you conduct three specialized local engines in concert.",
+            screen_headline="You Conduct. Three Engines Execute.",
+            screen_visual_elements=[
+                "Neural Voice & Captions",
+                "1080p HTML/CSS Slides",
+                "FFmpeg Broadcast Mastering",
             ],
             narration_script=(
-                "Under the hood, four focused components work in sequence. First, Gemini turns your theme "
-                "and story angle into a strict JSON storyboard with varied slide layouts. Next, you review "
-                "and refine every slide right in the browser. When you hit render, neural text-to-speech "
-                "generates voice tracks and word timings while Playwright captures crisp 1920 by 1080 slides. "
-                "Finally, FFmpeg stitches everything into a broadcast-ready MP4."
+                "Most people think automating video means handing creative control to a black box. "
+                "Meanwhile, doing everything manually forces you to juggle writing, voice recording, slide layout, "
+                "and video encoding—draining your focus before the message is even sharp. "
+                "The real breakthrough sits right in the middle. You act as the conductor. "
+                "You decide the tension, the metaphor, and the exact words. On your cue, three focused local engines "
+                "execute in harmony: neural speech synthesizes narration and timings, Playwright captures native 1080p slides, "
+                "and FFmpeg masters the final MP4."
             ),
         ),
-        Slide(
+        EpiphanySlide(
             slide_number=4,
-            title="Start Shipping Narrated Decks Today",
-            subtitle="Three simple steps to go from rough idea to finished video",
-            layout_type="numbered-steps",
-            visual_elements=[
-                "Define Your Angle: Enter your topic, key points, and target runtime",
-                "Refine the Storyboard: Adjust titles, layouts, bullets, and voice pacing",
-                "Render & Download: Watch live progress and export your 1080p MP4",
+            title="Lock In the New Workflow",
+            layout_type="action-roadmap",
+            familiar_anchor="Teams still default to dense bullet decks that summarize facts instead of shifting how viewers think.",
+            cognitive_tension="Information without tension is forgotten within minutes, no matter how polished the video looks.",
+            visual_reframe="Lead every slide with tension, flip the mental model visually, and render in one click.",
+            screen_headline="Three Steps to Epiphany-Driven Videos",
+            screen_visual_elements=[
+                "Anchor & Build Tension",
+                "Refine the Visual Flip",
+                "Render Broadcast MP4",
             ],
             narration_script=(
-                "Getting started takes less than a minute. Enter your topic and key talking points, "
-                "pick a natural voice that fits your audience, and generate your first draft. "
-                "Spend your creative energy refining the story rather than fighting video timelines, "
-                "then click render to download a ready-to-share HD presentation video."
+                "Even with a fast rendering pipeline, it is tempting to fall back into old habits—packing slides "
+                "with five generic bullet points that merely summarize what the audience already half-knows. "
+                "Summaries inform, but they rarely change behavior. "
+                "Instead, put this three-step loop to work on your very next deck. First, anchor your viewer in a "
+                "familiar habit and expose its hidden bottleneck. Second, sharpen the single visual flip in the live "
+                "editor until the headline hits in under eight words. Third, hit render and share a crisp 1080p MP4."
             ),
         ),
     ],
@@ -190,8 +206,8 @@ async def api_generate(req: GenerateRequest) -> PresentationPlan:
         raise HTTPException(status_code=500, detail=f"Gemini generation failed: {exc}") from exc
 
 
-@app.post("/api/regenerate-slide", response_model=Slide)
-async def api_regenerate_slide(req: RegenerateSlideRequest) -> Slide:
+@app.post("/api/regenerate-slide", response_model=EpiphanySlide)
+async def api_regenerate_slide(req: RegenerateSlideRequest) -> EpiphanySlide:
     try:
         return await asyncio.to_thread(regenerate_single_slide, req)
     except ValueError as exc:

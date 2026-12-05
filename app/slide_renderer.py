@@ -1,4 +1,4 @@
-"""HTML/CSS 1920x1080 slide renderer and Playwright screenshot exporter."""
+"""HTML/CSS 1920x1080 Epiphany slide renderer and Playwright screenshot exporter."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Callable, Optional
 
 from playwright.async_api import async_playwright
 
-from app.schemas import Slide
+from app.schemas import EpiphanySlide
 
 
 THEMES: dict[str, dict[str, str]] = {
@@ -24,6 +24,8 @@ THEMES: dict[str, dict[str, str]] = {
         "accent_soft": "rgba(232,168,56,0.14)",
         "accent_alt": "#38bdf8",
         "accent_alt_soft": "rgba(56,189,248,0.14)",
+        "tension": "#f87171",
+        "tension_soft": "rgba(248,113,113,0.14)",
     },
     "slate": {
         "bg": "#11161d",
@@ -36,6 +38,8 @@ THEMES: dict[str, dict[str, str]] = {
         "accent_soft": "rgba(45,212,191,0.14)",
         "accent_alt": "#fb923c",
         "accent_alt_soft": "rgba(251,146,60,0.14)",
+        "tension": "#fb7185",
+        "tension_soft": "rgba(251,113,133,0.14)",
     },
     "ivory": {
         "bg": "#f6f3ec",
@@ -48,6 +52,8 @@ THEMES: dict[str, dict[str, str]] = {
         "accent_soft": "rgba(194,94,26,0.11)",
         "accent_alt": "#0f766e",
         "accent_alt_soft": "rgba(15,118,110,0.11)",
+        "tension": "#dc2626",
+        "tension_soft": "rgba(220,38,38,0.10)",
     },
     "emerald": {
         "bg": "#091513",
@@ -60,6 +66,8 @@ THEMES: dict[str, dict[str, str]] = {
         "accent_soft": "rgba(52,211,153,0.15)",
         "accent_alt": "#f59e0b",
         "accent_alt_soft": "rgba(245,158,11,0.15)",
+        "tension": "#fb7185",
+        "tension_soft": "rgba(251,113,133,0.14)",
     },
 }
 
@@ -68,149 +76,192 @@ def _esc(text: str) -> str:
     return html.escape(text or "", quote=True)
 
 
-def _split_pair(item: str) -> tuple[str, str]:
-    if "|" in item:
-        left, right = item.split("|", 1)
-        return left.strip(), right.strip()
-    if " vs " in item.lower():
-        idx = item.lower().index(" vs ")
-        return item[:idx].strip(), item[idx + 4 :].strip()
-    if ":" in item:
-        left, right = item.split(":", 1)
-        return left.strip(), right.strip()
-    return item.strip(), ""
+def _visual_labels(slide: EpiphanySlide) -> list[str]:
+    labels = [el.strip() for el in slide.screen_visual_elements if el and el.strip()][:3]
+    return labels or ["Old Habit", "Hidden Friction", "New Leverage"]
 
 
-def _split_head_body(item: str) -> tuple[str, str]:
-    if ":" in item:
-        head, body = item.split(":", 1)
-        return head.strip(), body.strip()
-    if " - " in item:
-        head, body = item.split(" - ", 1)
-        return head.strip(), body.strip()
-    return item.strip(), ""
-
-
-def _render_layout_body(slide: Slide) -> str:
-    items = [el.strip() for el in slide.visual_elements if el and el.strip()]
+def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
+    labels = _visual_labels(slide)
     layout = slide.layout_type
 
     if layout == "title":
         chips = "".join(
             f'<div class="title-chip"><span class="chip-dot"></span>{_esc(el)}</div>'
-            for el in items[:4]
+            for el in labels
         )
         return f"""
         <div class="layout-title">
-            <div class="eyebrow">PRESENTATION OVERVIEW</div>
-            <h1 class="hero-title">{_esc(slide.title)}</h1>
-            <p class="hero-subtitle">{_esc(slide.subtitle)}</p>
+            <div class="eyebrow">{_esc(slide.title.upper())}</div>
+            <h1 class="hero-title">{_esc(slide.screen_headline)}</h1>
+            <p class="hero-subtitle">{_esc(slide.visual_reframe)}</p>
             <div class="title-chips">{chips}</div>
         </div>
         """
 
-    if layout == "split-comparison":
-        pairs = [_split_pair(el) for el in items[:5]]
-        if not pairs:
-            pairs = [("Before", "After")]
-        left_rows = "".join(
-            f'<div class="comp-item"><span class="comp-bullet left"></span><span>{_esc(l)}</span></div>'
-            for l, _ in pairs
-        )
-        right_rows = "".join(
-            f'<div class="comp-item"><span class="comp-bullet right"></span><span>{_esc(r or l)}</span></div>'
-            for l, r in pairs
+    if layout == "before-after-flip":
+        flip_pills = "".join(
+            f'<div class="flip-pill"><span class="pill-check">&#10003;</span><span>{_esc(el)}</span></div>'
+            for el in labels
         )
         return f"""
-        <div class="layout-split">
-            <div class="comp-card">
-                <div class="comp-header left-tag">TRADITIONAL / BEFORE</div>
-                <div class="comp-list">{left_rows}</div>
+        <div class="layout-flip">
+            <div class="flip-card old-card">
+                <div class="card-kicker tension-kicker">OLD MENTAL MODEL</div>
+                <p class="card-anchor">{_esc(slide.familiar_anchor)}</p>
+                <div class="tension-callout">
+                    <span class="tension-label">THE HIDDEN TRAP</span>
+                    <p>{_esc(slide.cognitive_tension)}</p>
+                </div>
             </div>
-            <div class="vs-divider"><span>VS</span></div>
-            <div class="comp-card highlight">
-                <div class="comp-header right-tag">MODERN / AFTER</div>
-                <div class="comp-list">{right_rows}</div>
+
+            <div class="flip-arrow-col">
+                <div class="flip-circle">&#8644;</div>
+                <span class="flip-caption">THE FLIP</span>
+            </div>
+
+            <div class="flip-card new-card">
+                <div class="card-kicker accent-kicker">NEW MENTAL MODEL</div>
+                <p class="card-reframe">{_esc(slide.visual_reframe)}</p>
+                <div class="flip-pills">{flip_pills}</div>
             </div>
         </div>
         """
 
-    if layout == "flowchart":
-        steps = items[:5] or ["Step 1: Define", "Step 2: Build", "Step 3: Launch"]
-        nodes_html = []
-        for idx, raw in enumerate(steps, start=1):
-            head, body = _split_head_body(raw)
-            arrow = '<div class="flow-arrow">&#8594;</div>' if idx < len(steps) else ""
-            body_html = f'<p class="flow-body">{_esc(body)}</p>' if body else ""
-            nodes_html.append(
-                f"""
-                <div class="flow-node">
-                    <div class="flow-badge">{idx:02d}</div>
-                    <h3 class="flow-title">{_esc(head)}</h3>
-                    {body_html}
-                </div>
-                {arrow}
-                """
-            )
-        return f'<div class="layout-flowchart">{"".join(nodes_html)}</div>'
-
-    if layout == "two-column-table":
-        rows = [_split_pair(el) for el in items[:6]] or [("Dimension", "Key Insight")]
-        row_html = "".join(
-            f"""
-            <tr>
-                <td class="col-key">{_esc(k)}</td>
-                <td class="col-val">{_esc(v or "—")}</td>
-            </tr>
-            """
-            for k, v in rows
-        )
+    if layout == "threshold-radar":
+        l0 = _esc(labels[0]) if len(labels) > 0 else "Comfort Zone"
+        l1 = _esc(labels[1]) if len(labels) > 1 else "Breaking Threshold"
+        l2 = _esc(labels[2]) if len(labels) > 2 else "New Operating Regime"
         return f"""
-        <div class="layout-table-wrap">
-            <table class="data-table">
-                <thead>
-                    <tr>
-                        <th>Dimension</th>
-                        <th>Key Takeaway &amp; Detail</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {row_html}
-                </tbody>
-            </table>
+        <div class="layout-radar">
+            <div class="radar-visual">
+                <svg viewBox="0 0 560 440" width="560" height="440" xmlns="http://www.w3.org/2000/svg">
+                    <circle cx="280" cy="220" r="190" fill="none" stroke="{t['border']}" stroke-width="2" stroke-dasharray="6 8"/>
+                    <circle cx="280" cy="220" r="130" fill="{t['tension_soft']}" stroke="{t['tension']}" stroke-width="2.5"/>
+                    <circle cx="280" cy="220" r="66" fill="{t['accent_soft']}" stroke="{t['accent']}" stroke-width="3"/>
+                    <line x1="90" y1="220" x2="470" y2="220" stroke="{t['border']}" stroke-width="1.5"/>
+                    <line x1="280" y1="30" x2="280" y2="410" stroke="{t['border']}" stroke-width="1.5"/>
+                    <!-- Threshold marker dots -->
+                    <circle cx="430" cy="140" r="10" fill="{t['muted']}"/>
+                    <circle cx="375" cy="290" r="11" fill="{t['tension']}"/>
+                    <circle cx="280" cy="220" r="12" fill="{t['accent']}"/>
+                </svg>
+                <div class="radar-legend">
+                    <div class="legend-item"><span class="dot muted-dot"></span>{l0}</div>
+                    <div class="legend-item"><span class="dot tension-dot"></span>{l1}</div>
+                    <div class="legend-item"><span class="dot accent-dot"></span>{l2}</div>
+                </div>
+            </div>
+
+            <div class="radar-insights">
+                <div class="insight-block">
+                    <span class="mini-tag">FAMILIAR BASELINE</span>
+                    <p>{_esc(slide.familiar_anchor)}</p>
+                </div>
+                <div class="insight-block tension-block">
+                    <span class="mini-tag tension-text">WHERE IT BREAKS</span>
+                    <p>{_esc(slide.cognitive_tension)}</p>
+                </div>
+                <div class="insight-block reframe-block">
+                    <span class="mini-tag accent-text">THE REFRAME</span>
+                    <p>{_esc(slide.visual_reframe)}</p>
+                </div>
+            </div>
         </div>
         """
 
-    # Default / numbered-steps
-    steps = items[:6] or ["Identify the core goal", "Execute with precision", "Measure the outcome"]
-    step_cards = []
-    for idx, raw in enumerate(steps, start=1):
-        head, body = _split_head_body(raw)
-        body_html = f'<p class="step-body">{_esc(body)}</p>' if body else ""
-        step_cards.append(
-            f"""
-            <div class="step-card">
-                <div class="step-num">{idx:02d}</div>
-                <div class="step-content">
-                    <h3 class="step-title">{_esc(head)}</h3>
-                    {body_html}
+    if layout == "conductor-network":
+        nodes = labels[:3]
+        while len(nodes) < 3:
+            nodes.append(f"Node {len(nodes) + 1}")
+        return f"""
+        <div class="layout-conductor">
+            <div class="conductor-stage">
+                <div class="hub-node">
+                    <span class="hub-kicker">CONDUCTOR</span>
+                    <strong>{_esc(slide.screen_headline)}</strong>
+                </div>
+                <div class="spoke-lines" aria-hidden="true">
+                    <svg viewBox="0 0 180 340" width="180" height="340" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M0 170 C 80 170, 90 56, 180 56" fill="none" stroke="{t['accent']}" stroke-width="3.5"/>
+                        <path d="M0 170 L 180 170" fill="none" stroke="{t['accent']}" stroke-width="3.5"/>
+                        <path d="M0 170 C 80 170, 90 284, 180 284" fill="none" stroke="{t['accent']}" stroke-width="3.5"/>
+                    </svg>
+                </div>
+                <div class="spoke-nodes">
+                    <div class="spoke-card"><span class="spoke-idx">01</span><span>{_esc(nodes[0])}</span></div>
+                    <div class="spoke-card"><span class="spoke-idx">02</span><span>{_esc(nodes[1])}</span></div>
+                    <div class="spoke-card"><span class="spoke-idx">03</span><span>{_esc(nodes[2])}</span></div>
                 </div>
             </div>
+            <div class="reframe-banner">
+                <span class="banner-kicker">MENTAL MODEL SHIFT</span>
+                <p>{_esc(slide.visual_reframe)}</p>
+            </div>
+        </div>
+        """
+
+    if layout == "value-inversion":
+        pills = "".join(
+            f'<div class="inv-pill"><span class="inv-num">0{i}</span><span>{_esc(el)}</span></div>'
+            for i, el in enumerate(labels, start=1)
+        )
+        return f"""
+        <div class="layout-inversion">
+            <div class="inv-bars">
+                <div class="inv-row">
+                    <div class="inv-meta">
+                        <span class="mini-tag tension-text">COLLAPSING COST / OLD BOTTLENECK</span>
+                        <p>{_esc(slide.cognitive_tension)}</p>
+                    </div>
+                    <div class="bar-track"><div class="bar-fill old-bar"></div></div>
+                </div>
+                <div class="inv-row">
+                    <div class="inv-meta">
+                        <span class="mini-tag accent-text">NEW SCARCITY / COMPOUNDING LEVERAGE</span>
+                        <p>{_esc(slide.visual_reframe)}</p>
+                    </div>
+                    <div class="bar-track"><div class="bar-fill new-bar"></div></div>
+                </div>
+            </div>
+            <div class="inv-pillars">{pills}</div>
+        </div>
+        """
+
+    # Default / action-roadmap
+    steps = labels[:3]
+    cards = []
+    for idx, el in enumerate(steps, start=1):
+        arrow = '<div class="road-arrow">&#8594;</div>' if idx < len(steps) else ""
+        cards.append(
+            f"""
+            <div class="road-card">
+                <div class="road-num">0{idx}</div>
+                <div class="road-label">{_esc(el)}</div>
+            </div>
+            {arrow}
             """
         )
-    cols_class = "two-col" if len(steps) >= 4 else "one-col"
-    return f'<div class="layout-steps {cols_class}">{"".join(step_cards)}</div>'
+    return f"""
+    <div class="layout-roadmap">
+        <div class="reframe-banner">
+            <span class="banner-kicker">THE NEW PLAYBOOK</span>
+            <p>{_esc(slide.visual_reframe)}</p>
+        </div>
+        <div class="road-track">{"".join(cards)}</div>
+    </div>
+    """
 
 
 def render_slide_html(
-    slide: Slide,
+    slide: EpiphanySlide,
     deck_title: str = "Presentation",
     total_slides: int = 1,
     slide_theme: str = "obsidian",
 ) -> str:
-    """Return a self-contained 1920x1080 HTML document for the given slide."""
+    """Return a self-contained 1920x1080 HTML document for the given EpiphanySlide."""
     t = THEMES.get(slide_theme, THEMES["obsidian"])
-    body_html = _render_layout_body(slide)
+    body_html = _render_layout_body(slide, t)
     is_title = slide.layout_type == "title"
 
     header_html = (
@@ -220,10 +271,9 @@ def render_slide_html(
         <header class="slide-header">
             <div class="header-meta">
                 <span class="slide-tag">{_esc(slide.layout_type.replace('-', ' ').upper())}</span>
-                <span class="deck-crumb">{_esc(deck_title)}</span>
+                <span class="deck-crumb">{_esc(slide.title)}</span>
             </div>
-            <h1 class="slide-title">{_esc(slide.title)}</h1>
-            {f'<p class="slide-subtitle">{_esc(slide.subtitle)}</p>' if slide.subtitle else ''}
+            <h1 class="slide-title">{_esc(slide.screen_headline)}</h1>
         </header>
         """
     )
@@ -235,7 +285,7 @@ def render_slide_html(
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=1920, initial-scale=1.0" />
-<title>{_esc(slide.title)}</title>
+<title>{_esc(slide.screen_headline)}</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
@@ -251,7 +301,7 @@ def render_slide_html(
     position: relative;
     width: 1920px;
     height: 1080px;
-    padding: 84px 108px 156px 108px; /* Bottom safe margin for burned-in captions */
+    padding: 80px 108px 156px 108px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -261,42 +311,35 @@ def render_slide_html(
       {t['bg']};
   }}
   .slide-header {{
-    margin-bottom: 42px;
+    margin-bottom: 34px;
   }}
   .header-meta {{
     display: flex;
     align-items: center;
     gap: 18px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }}
   .slide-tag {{
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 700;
     letter-spacing: 0.14em;
     color: {t['accent']};
     background: {t['accent_soft']};
-    padding: 8px 16px;
+    padding: 7px 15px;
     border-radius: 6px;
   }}
   .deck-crumb {{
-    font-size: 20px;
+    font-size: 21px;
     color: {t['muted']};
     font-weight: 500;
   }}
   .slide-title {{
-    font-size: 62px;
+    font-size: 72px;
     font-weight: 800;
-    line-height: 1.12;
-    letter-spacing: -0.025em;
+    line-height: 1.08;
+    letter-spacing: -0.028em;
     color: {t['text']};
-    max-width: 1580px;
-  }}
-  .slide-subtitle {{
-    margin-top: 16px;
-    font-size: 28px;
-    line-height: 1.4;
-    color: {t['muted']};
-    max-width: 1460px;
+    max-width: 1620px;
   }}
   .slide-main {{
     flex: 1;
@@ -310,35 +353,33 @@ def render_slide_html(
     flex-direction: column;
     justify-content: center;
     width: 100%;
-    padding: 20px 0;
   }}
   .eyebrow {{
     font-size: 20px;
     font-weight: 700;
-    letter-spacing: 0.2em;
+    letter-spacing: 0.18em;
     color: {t['accent']};
-    margin-bottom: 28px;
+    margin-bottom: 24px;
   }}
   .hero-title {{
-    font-size: 92px;
+    font-size: 98px;
     font-weight: 800;
-    line-height: 1.06;
-    letter-spacing: -0.03em;
-    max-width: 1560px;
-    color: {t['text']};
+    line-height: 1.04;
+    letter-spacing: -0.032em;
+    max-width: 1580px;
   }}
   .hero-subtitle {{
-    margin-top: 32px;
+    margin-top: 30px;
     font-size: 36px;
-    line-height: 1.42;
+    line-height: 1.4;
     color: {t['muted']};
-    max-width: 1320px;
+    max-width: 1360px;
   }}
   .title-chips {{
     display: flex;
     flex-wrap: wrap;
-    gap: 18px;
-    margin-top: 56px;
+    gap: 20px;
+    margin-top: 52px;
   }}
   .title-chip {{
     display: inline-flex;
@@ -346,219 +387,381 @@ def render_slide_html(
     gap: 14px;
     background: {t['surface']};
     border: 1px solid {t['border']};
-    padding: 16px 26px;
-    border-radius: 12px;
-    font-size: 24px;
+    padding: 18px 28px;
+    border-radius: 14px;
+    font-size: 26px;
     font-weight: 600;
-    color: {t['text']};
   }}
   .chip-dot {{
-    width: 10px;
-    height: 10px;
+    width: 11px;
+    height: 11px;
     border-radius: 50%;
     background: {t['accent']};
   }}
-  /* Split Comparison */
-  .layout-split {{
+  /* Before-After Flip */
+  .layout-flip {{
     display: grid;
-    grid-template-columns: 1fr 84px 1fr;
+    grid-template-columns: 1fr 124px 1.08fr;
     align-items: stretch;
     width: 100%;
-    gap: 16px;
+    gap: 18px;
   }}
-  .comp-card {{
+  .flip-card {{
     background: {t['surface']};
     border: 1px solid {t['border']};
-    border-radius: 20px;
-    padding: 40px 44px;
+    border-radius: 22px;
+    padding: 42px 44px;
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    justify-content: space-between;
+    gap: 26px;
   }}
-  .comp-card.highlight {{
+  .new-card {{
     background: {t['surface_alt']};
     border-color: {t['accent']};
   }}
-  .comp-header {{
-    font-size: 19px;
-    font-weight: 700;
+  .card-kicker {{
+    font-size: 18px;
+    font-weight: 800;
     letter-spacing: 0.14em;
-    padding-bottom: 18px;
-    border-bottom: 1px solid {t['border']};
   }}
-  .left-tag {{ color: {t['muted']}; }}
-  .right-tag {{ color: {t['accent']}; }}
-  .comp-list {{
+  .tension-kicker {{ color: {t['tension']}; }}
+  .accent-kicker {{ color: {t['accent']}; }}
+  .card-anchor {{
+    font-size: 31px;
+    line-height: 1.38;
+    color: {t['muted']};
+  }}
+  .tension-callout {{
+    background: {t['tension_soft']};
+    border-left: 5px solid {t['tension']};
+    padding: 22px 26px;
+    border-radius: 12px;
+  }}
+  .tension-label {{
+    display: block;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    color: {t['tension']};
+    margin-bottom: 8px;
+  }}
+  .tension-callout p {{
+    font-size: 25px;
+    line-height: 1.4;
+    color: {t['text']};
+  }}
+  .card-reframe {{
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1.32;
+    color: {t['text']};
+  }}
+  .flip-pills {{
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }}
+  .flip-pill {{
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    padding: 18px 24px;
+    border-radius: 12px;
+    font-size: 26px;
+    font-weight: 600;
+  }}
+  .pill-check {{
+    color: {t['accent']};
+    font-weight: 800;
+  }}
+  .flip-arrow-col {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }}
+  .flip-circle {{
+    width: 74px;
+    height: 74px;
+    border-radius: 50%;
+    background: {t['accent']};
+    color: {t['bg']};
+    font-size: 34px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }}
+  .flip-caption {{
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: {t['accent']};
+  }}
+  /* Threshold Radar */
+  .layout-radar {{
+    display: grid;
+    grid-template-columns: 620px 1fr;
+    gap: 48px;
+    align-items: center;
+    width: 100%;
+  }}
+  .radar-visual {{
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    border-radius: 22px;
+    padding: 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }}
+  .radar-legend {{
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 18px;
+  }}
+  .legend-item {{
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 21px;
+    font-weight: 600;
+  }}
+  .dot {{
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+  }}
+  .muted-dot {{ background: {t['muted']}; }}
+  .tension-dot {{ background: {t['tension']}; }}
+  .accent-dot {{ background: {t['accent']}; }}
+  .radar-insights {{
     display: flex;
     flex-direction: column;
     gap: 22px;
   }}
-  .comp-item {{
-    display: flex;
-    align-items: flex-start;
-    gap: 18px;
-    font-size: 27px;
-    line-height: 1.42;
-    color: {t['text']};
-  }}
-  .comp-bullet {{
-    width: 12px;
-    height: 12px;
-    border-radius: 3px;
-    margin-top: 13px;
-    flex-shrink: 0;
-  }}
-  .comp-bullet.left {{ background: {t['muted']}; }}
-  .comp-bullet.right {{ background: {t['accent']}; }}
-  .vs-divider {{
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }}
-  .vs-divider span {{
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    background: {t['surface_alt']};
-    border: 1px solid {t['border']};
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 20px;
-    font-weight: 800;
-    color: {t['accent']};
-  }}
-  /* Flowchart */
-  .layout-flowchart {{
-    display: flex;
-    align-items: stretch;
-    justify-content: space-between;
-    width: 100%;
-    gap: 18px;
-  }}
-  .flow-node {{
-    flex: 1;
+  .insight-block {{
     background: {t['surface']};
     border: 1px solid {t['border']};
     border-radius: 18px;
-    padding: 36px 28px;
+    padding: 28px 34px;
+  }}
+  .tension-block {{
+    border-left: 5px solid {t['tension']};
+  }}
+  .reframe-block {{
+    background: {t['surface_alt']};
+    border: 1px solid {t['accent']};
+  }}
+  .mini-tag {{
+    display: block;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: {t['muted']};
+    margin-bottom: 10px;
+  }}
+  .tension-text {{ color: {t['tension']}; }}
+  .accent-text {{ color: {t['accent']}; }}
+  .insight-block p {{
+    font-size: 27px;
+    line-height: 1.38;
+  }}
+  /* Conductor Network */
+  .layout-conductor {{
+    display: flex;
+    flex-direction: column;
+    gap: 36px;
+    width: 100%;
+  }}
+  .conductor-stage {{
+    display: grid;
+    grid-template-columns: 1fr 180px 1.15fr;
+    align-items: center;
+    width: 100%;
+  }}
+  .hub-node {{
+    background: {t['surface_alt']};
+    border: 2px solid {t['accent']};
+    border-radius: 24px;
+    padding: 46px 42px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }}
+  .hub-kicker {{
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    color: {t['accent']};
+  }}
+  .hub-node strong {{
+    font-size: 40px;
+    line-height: 1.18;
+  }}
+  .spoke-nodes {{
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }}
+  .spoke-card {{
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    border-radius: 16px;
+    padding: 26px 32px;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    font-size: 30px;
+    font-weight: 700;
+  }}
+  .spoke-idx {{
+    font-size: 22px;
+    font-weight: 800;
+    color: {t['accent']};
+    background: {t['accent_soft']};
+    padding: 10px 14px;
+    border-radius: 10px;
+  }}
+  .reframe-banner {{
+    background: {t['surface']};
+    border-left: 6px solid {t['accent']};
+    border-radius: 14px;
+    padding: 24px 34px;
+  }}
+  .banner-kicker {{
+    display: block;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.15em;
+    color: {t['accent']};
+    margin-bottom: 8px;
+  }}
+  .reframe-banner p {{
+    font-size: 28px;
+    line-height: 1.38;
+    color: {t['text']};
+  }}
+  /* Value Inversion */
+  .layout-inversion {{
+    display: flex;
+    flex-direction: column;
+    gap: 36px;
+    width: 100%;
+  }}
+  .inv-bars {{
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+  }}
+  .inv-row {{
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    border-radius: 18px;
+    padding: 30px 36px;
     display: flex;
     flex-direction: column;
     gap: 18px;
   }}
-  .flow-badge {{
-    width: 52px;
-    height: 52px;
-    border-radius: 12px;
-    background: {t['accent_soft']};
+  .inv-meta p {{
+    font-size: 28px;
+    line-height: 1.35;
+  }}
+  .bar-track {{
+    width: 100%;
+    height: 18px;
+    background: {t['bg']};
+    border-radius: 99px;
+    overflow: hidden;
+  }}
+  .bar-fill {{
+    height: 100%;
+    border-radius: 99px;
+  }}
+  .old-bar {{
+    width: 24%;
+    background: {t['tension']};
+  }}
+  .new-bar {{
+    width: 92%;
+    background: {t['accent']};
+  }}
+  .inv-pillars {{
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 22px;
+  }}
+  .inv-pill {{
+    background: {t['surface_alt']};
+    border: 1px solid {t['border']};
+    border-radius: 16px;
+    padding: 26px 28px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 27px;
+    font-weight: 700;
+  }}
+  .inv-num {{
     color: {t['accent']};
     font-size: 24px;
+    font-weight: 800;
+  }}
+  /* Action Roadmap */
+  .layout-roadmap {{
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+    width: 100%;
+  }}
+  .road-track {{
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 20px;
+    width: 100%;
+  }}
+  .road-card {{
+    flex: 1;
+    background: {t['surface']};
+    border: 1px solid {t['border']};
+    border-radius: 20px;
+    padding: 44px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }}
+  .road-num {{
+    width: 64px;
+    height: 64px;
+    border-radius: 14px;
+    background: {t['accent_soft']};
+    color: {t['accent']};
+    font-size: 30px;
     font-weight: 800;
     display: flex;
     align-items: center;
     justify-content: center;
   }}
-  .flow-title {{
-    font-size: 29px;
+  .road-label {{
+    font-size: 36px;
     font-weight: 700;
     line-height: 1.25;
-    color: {t['text']};
   }}
-  .flow-body {{
-    font-size: 23px;
-    line-height: 1.45;
-    color: {t['muted']};
-  }}
-  .flow-arrow {{
+  .road-arrow {{
     display: flex;
     align-items: center;
-    font-size: 38px;
+    font-size: 44px;
     font-weight: 700;
     color: {t['accent']};
-    flex-shrink: 0;
   }}
-  /* Two-Column Table */
-  .layout-table-wrap {{
-    width: 100%;
-    background: {t['surface']};
-    border: 1px solid {t['border']};
-    border-radius: 20px;
-    overflow: hidden;
-  }}
-  .data-table {{
-    width: 100%;
-    border-collapse: collapse;
-  }}
-  .data-table thead th {{
-    text-align: left;
-    padding: 26px 38px;
-    background: {t['surface_alt']};
-    font-size: 20px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: {t['accent']};
-    border-bottom: 1px solid {t['border']};
-  }}
-  .data-table tbody td {{
-    padding: 26px 38px;
-    font-size: 27px;
-    line-height: 1.38;
-    border-bottom: 1px solid {t['border']};
-  }}
-  .data-table tbody tr:last-child td {{
-    border-bottom: none;
-  }}
-  .col-key {{
-    width: 34%;
-    font-weight: 700;
-    color: {t['text']};
-  }}
-  .col-val {{
-    color: {t['muted']};
-  }}
-  /* Numbered Steps */
-  .layout-steps {{
-    width: 100%;
-    display: grid;
-    gap: 24px;
-  }}
-  .layout-steps.one-col {{
-    grid-template-columns: 1fr;
-  }}
-  .layout-steps.two-col {{
-    grid-template-columns: 1fr 1fr;
-  }}
-  .step-card {{
-    background: {t['surface']};
-    border: 1px solid {t['border']};
-    border-radius: 18px;
-    padding: 32px 36px;
-    display: flex;
-    align-items: flex-start;
-    gap: 26px;
-  }}
-  .step-num {{
-    font-size: 38px;
-    font-weight: 800;
-    color: {t['accent']};
-    line-height: 1;
-    min-width: 58px;
-    font-variant-numeric: tabular-nums;
-  }}
-  .step-title {{
-    font-size: 30px;
-    font-weight: 700;
-    line-height: 1.25;
-    color: {t['text']};
-  }}
-  .step-body {{
-    margin-top: 10px;
-    font-size: 24px;
-    line-height: 1.42;
-    color: {t['muted']};
-  }}
-  /* Subtle top/bottom studio chrome */
+  /* Footer */
   .slide-footer {{
     position: absolute;
     left: 108px;
@@ -603,13 +806,13 @@ def render_slide_html(
 
 
 async def render_slides_to_pngs(
-    slides: list[Slide],
+    slides: list[EpiphanySlide],
     deck_title: str,
     output_dir: Path,
     slide_theme: str = "obsidian",
     on_slide_done: Optional[Callable[[int, int], None]] = None,
 ) -> list[Path]:
-    """Render each slide to a crisp 1920x1080 PNG using Playwright Chromium."""
+    """Render each EpiphanySlide to a crisp 1920x1080 PNG using Playwright Chromium."""
     output_dir.mkdir(parents=True, exist_ok=True)
     png_paths: list[Path] = []
     total = len(slides)

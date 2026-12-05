@@ -2,12 +2,21 @@
   'use strict';
 
   const WPM = 140;
+  const LAYOUT_TYPES = [
+    'title',
+    'before-after-flip',
+    'threshold-radar',
+    'conductor-network',
+    'value-inversion',
+    'action-roadmap',
+  ];
   const LAYOUT_HINTS = {
-    'title': 'Short metadata/takeaway chips shown under the hero subtitle.',
-    'split-comparison': 'Use "Left point | Right point" to populate the side-by-side cards.',
-    'flowchart': 'Use "Stage Name: Short description" for each connected node.',
-    'two-column-table': 'Use "Dimension | Key detail or metric" for each table row.',
-    'numbered-steps': 'Use "Step Headline: Concise explanation" for each numbered card.',
+    'title': 'Opening hook: up to 3 focal promise labels (under 6 words each).',
+    'before-after-flip': 'Stark contrast: old habit + tension vs. flipped mental model & 3 concise gains.',
+    'threshold-radar': 'Visualizes the tipping point where the familiar habit breaks down (3 zone labels).',
+    'conductor-network': 'Hub-and-spoke shift: central conductor headline directing 3 concise execution nodes.',
+    'value-inversion': 'Inverts collapsing old cost vs. new leverage with 3 crisp pillar labels.',
+    'action-roadmap': '3 sequential steps (under 6 words each) that lock in the new mental model.',
   };
 
   const state = {
@@ -369,14 +378,19 @@
 
     plan.slides.forEach((slide, idx) => {
       slide.slide_number = idx + 1;
+      if (!Array.isArray(slide.screen_visual_elements)) {
+        slide.screen_visual_elements = [];
+      }
       const words = countWords(slide.narration_script);
       const estSec = (words / WPM) * 60;
+      const headWords = countWords(slide.screen_headline);
+      const headLimitCls = headWords <= 8 ? 'limit-ok' : 'limit-over';
 
       const card = document.createElement('article');
       card.className = 'slide-card';
       card.innerHTML = `
         <div class="slide-card-head">
-          <span class="slide-num-pill">SLIDE ${String(idx + 1).padStart(2, '0')}</span>
+          <span class="slide-num-pill">SLIDE ${String(idx + 1).padStart(2, '0')} · TENSION-TO-FLIP</span>
           <div class="slide-card-actions">
             <button type="button" class="btn-icon" data-action="up" title="Move up" ${idx === 0 ? 'disabled' : ''}>&uarr;</button>
             <button type="button" class="btn-icon" data-action="down" title="Move down" ${idx === plan.slides.length - 1 ? 'disabled' : ''}>&darr;</button>
@@ -387,13 +401,13 @@
           <div class="slide-fields">
             <div class="slide-top-inputs">
               <div class="field">
-                <label>Slide Title</label>
+                <label>Slide Concept Title</label>
                 <input type="text" data-field="title" value="${escapeAttr(slide.title)}" />
               </div>
               <div class="field">
-                <label>Layout Type</label>
+                <label>Epiphany Layout</label>
                 <select data-field="layout_type">
-                  ${['title', 'split-comparison', 'flowchart', 'two-column-table', 'numbered-steps']
+                  ${LAYOUT_TYPES
                     .map((lt) => `<option value="${lt}" ${slide.layout_type === lt ? 'selected' : ''}>${lt}</option>`)
                     .join('')}
                 </select>
@@ -401,14 +415,33 @@
             </div>
 
             <div class="field">
-              <label>Subtitle</label>
-              <input type="text" data-field="subtitle" value="${escapeAttr(slide.subtitle)}" />
+              <label>
+                <span>On-Screen Headline (Max 8 words)</span>
+                <span class="mono-meta ${headLimitCls}" data-role="headline-meta">${headWords} / 8 words</span>
+              </label>
+              <input type="text" data-field="screen_headline" value="${escapeAttr(slide.screen_headline)}" />
+            </div>
+
+            <div class="epiphany-blueprint">
+              <div class="blueprint-title">4-Step Tension-to-Flip Blueprint</div>
+              <div class="blueprint-step">
+                <label>1. Familiar Anchor (Everyday habit or belief)</label>
+                <textarea rows="2" data-field="familiar_anchor">${escapeHtml(slide.familiar_anchor)}</textarea>
+              </div>
+              <div class="blueprint-step">
+                <label>2. Cognitive Tension (Hidden bottleneck or contradiction)</label>
+                <textarea rows="2" data-field="cognitive_tension">${escapeHtml(slide.cognitive_tension)}</textarea>
+              </div>
+              <div class="blueprint-step">
+                <label>3. Visual Reframe (Stark metaphor or mental-model flip)</label>
+                <textarea rows="2" data-field="visual_reframe">${escapeHtml(slide.visual_reframe)}</textarea>
+              </div>
             </div>
 
             <div class="field">
               <label>
-                On-Screen Bullet Points / Visual Data
-                <button type="button" class="btn btn-sm btn-ghost" data-action="add-bullet">+ Add Item</button>
+                <span>On-Screen Visual Labels (Max 3 · under 6 words each)</span>
+                <button type="button" class="btn btn-sm btn-ghost" data-action="add-bullet" ${slide.screen_visual_elements.length >= 3 ? 'disabled' : ''}>+ Add Label</button>
               </label>
               <span class="field-hint" data-role="layout-hint">${LAYOUT_HINTS[slide.layout_type] || ''}</span>
               <div class="bullets-list" data-role="bullets-list"></div>
@@ -416,7 +449,7 @@
 
             <div class="field">
               <label>
-                <span>TTS Narration Script</span>
+                <span>4. Tension-to-Flip Narration Script (~115 words)</span>
                 <span class="mono-meta" data-role="script-meta">${words} words · ~${formatSeconds(estSec)}</span>
               </label>
               <textarea rows="4" data-field="narration_script">${escapeHtml(slide.narration_script)}</textarea>
@@ -432,30 +465,38 @@
               <iframe class="preview-iframe" id="preview-iframe-${idx}" sandbox="allow-same-origin" title="Slide ${idx + 1} preview"></iframe>
             </div>
             <div class="regen-box">
-              <input type="text" data-role="regen-note" placeholder="Optional tweak note (e.g., make punchier, add metrics)..." />
+              <input type="text" data-role="regen-note" placeholder="Optional tweak note (e.g., sharpen the tension, bolder metaphor)..." />
               <button type="button" class="btn btn-sm btn-secondary" data-action="regen">Regenerate This Slide</button>
             </div>
           </div>
         </div>
       `;
 
-      // Render editable visual_elements list
+      // Render editable screen_visual_elements list (max 3)
       const bulletsList = card.querySelector('[data-role="bullets-list"]');
+      const addBulletBtn = card.querySelector('[data-action="add-bullet"]');
       function renderBullets() {
         bulletsList.innerHTML = '';
-        slide.visual_elements.forEach((item, bIdx) => {
+        addBulletBtn.disabled = slide.screen_visual_elements.length >= 3;
+        slide.screen_visual_elements.forEach((item, bIdx) => {
+          const wCount = countWords(item);
           const row = document.createElement('div');
           row.className = 'bullet-row';
           row.innerHTML = `
-            <input type="text" value="${escapeAttr(item)}" />
-            <button type="button" class="btn-icon" title="Remove item">&times;</button>
+            <input type="text" value="${escapeAttr(item)}" placeholder="Concise label (under 6 words)" />
+            <span class="mono-meta ${wCount < 6 ? 'limit-ok' : 'limit-over'}" data-role="lbl-count">${wCount}w</span>
+            <button type="button" class="btn-icon" title="Remove label">&times;</button>
           `;
           row.querySelector('input').addEventListener('input', (ev) => {
-            slide.visual_elements[bIdx] = ev.target.value;
+            slide.screen_visual_elements[bIdx] = ev.target.value;
+            const c = countWords(ev.target.value);
+            const badge = row.querySelector('[data-role="lbl-count"]');
+            badge.textContent = `${c}w`;
+            badge.className = `mono-meta ${c < 6 ? 'limit-ok' : 'limit-over'}`;
             scheduleSlidePreview(idx);
           });
           row.querySelector('button').addEventListener('click', () => {
-            slide.visual_elements.splice(bIdx, 1);
+            slide.screen_visual_elements.splice(bIdx, 1);
             renderBullets();
             scheduleSlidePreview(idx);
           });
@@ -469,9 +510,19 @@
         slide.title = ev.target.value;
         scheduleSlidePreview(idx);
       });
-      card.querySelector('[data-field="subtitle"]').addEventListener('input', (ev) => {
-        slide.subtitle = ev.target.value;
+      card.querySelector('[data-field="screen_headline"]').addEventListener('input', (ev) => {
+        slide.screen_headline = ev.target.value;
+        const hw = countWords(slide.screen_headline);
+        const hm = card.querySelector('[data-role="headline-meta"]');
+        hm.textContent = `${hw} / 8 words`;
+        hm.className = `mono-meta ${hw <= 8 ? 'limit-ok' : 'limit-over'}`;
         scheduleSlidePreview(idx);
+      });
+      ['familiar_anchor', 'cognitive_tension', 'visual_reframe'].forEach((fieldName) => {
+        card.querySelector(`[data-field="${fieldName}"]`).addEventListener('input', (ev) => {
+          slide[fieldName] = ev.target.value;
+          scheduleSlidePreview(idx);
+        });
       });
       card.querySelector('[data-field="layout_type"]').addEventListener('change', (ev) => {
         slide.layout_type = ev.target.value;
@@ -485,9 +536,10 @@
         updateDeckStats();
       });
 
-      // Add bullet
-      card.querySelector('[data-action="add-bullet"]').addEventListener('click', () => {
-        slide.visual_elements.push('New point');
+      // Add visual label (max 3)
+      addBulletBtn.addEventListener('click', () => {
+        if (slide.screen_visual_elements.length >= 3) return;
+        slide.screen_visual_elements.push('Concise Visual Label');
         renderBullets();
         scheduleSlidePreview(idx);
       });
@@ -559,16 +611,19 @@
     const num = state.plan.slides.length + 1;
     state.plan.slides.push({
       slide_number: num,
-      title: `New Slide ${num}`,
-      subtitle: 'Key supporting context for this section',
-      layout_type: 'numbered-steps',
-      visual_elements: [
-        'First Point: Concise takeaway here',
-        'Second Point: Supporting detail or metric',
-        'Third Point: Actionable conclusion',
+      title: `Mental Shift ${num}`,
+      layout_type: 'before-after-flip',
+      familiar_anchor: 'Describe the everyday habit or default belief the viewer currently assumes is normal.',
+      cognitive_tension: 'Expose the hidden bottleneck, compounding cost, or contradiction inside that habit.',
+      visual_reframe: 'State the single stark metaphor or contrast that flips their mental model.',
+      screen_headline: 'Flip the Default Mental Model',
+      screen_visual_elements: [
+        'Spot Hidden Friction',
+        'Invert the Assumption',
+        'Unlock New Leverage',
       ],
       narration_script:
-        'Add your conversational narration script here. Aim for around one hundred and twenty words for a smooth fifty-second slide.',
+        'Start by naming the habit your audience treats as normal, then build tension around why that approach quietly breaks down before delivering the clear aha flip.',
     });
     renderStage2();
     showToast(`Added Slide ${num}.`, 'success');

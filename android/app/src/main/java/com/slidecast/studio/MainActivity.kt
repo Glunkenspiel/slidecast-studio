@@ -268,6 +268,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun previewIntroBumper() {
+            scope.launch {
+                val workDir = File(cacheDir, "work_intro_preview").apply { mkdirs() }
+                val outMp4 = File(rendersDir, "conveyor_belt_intro_v2.mp4")
+                try {
+                    val dur = if (outMp4.exists() && outMp4.length() > 20_000L) {
+                        IntroSplashGenerator.INTRO_DURATION_SEC
+                    } else {
+                        MediaCodecVideoAssembler.assembleIntroOnlyMp4(workDir, outMp4)
+                    }
+                    latestMp4File = outMp4
+                    workDir.deleteRecursively()
+                    emitJsEvent("intro_preview_ready", JSONObject().apply {
+                        put("ok", true)
+                        put("video_url", "https://appassets.androidplatform.net/renders/${outMp4.name}")
+                        put("duration_sec", dur)
+                    })
+                } catch (t: Throwable) {
+                    workDir.deleteRecursively()
+                    emitJsEvent("intro_preview_ready", JSONObject().apply {
+                        put("ok", false)
+                        put("error", "${t.javaClass.simpleName}: ${t.message ?: "Intro preview failed."}")
+                    })
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun startOnDeviceRender(
             planJson: String,
             voiceId: String,
@@ -308,60 +336,37 @@ class MainActivity : AppCompatActivity() {
                             ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
                         }
                         slideAudioClips.add(clip)
-                        val pct = 5 + ((idx + 1) * 28 / total)
+                        val pct = 5 + ((idx + 1) * 32 / total)
                         progress(pct, ttsStageLabel, "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                     }
 
-                    // 2. Capture 1920x1080 Bitmaps via offscreen WebView (+ optional Conveyor Belt intro)
-                    val allBitmaps = mutableListOf<android.graphics.Bitmap>()
-                    val allAudioClips = mutableListOf<SynthesizedAudio>()
-                    var introCount = 0
-
-                    if (includeIntro) {
-                        progress(34, "Intro Splash", "Rendering Conveyor Belt incandescent intro & jingle...")
-                        val introBitmaps = OffscreenSlideCapturer.captureHtmlBitmaps(
-                            context = this@MainActivity,
-                            htmlDocs = IntroSplashGenerator.introHtmlList()
-                        )
-                        val firstAudio = slideAudioClips.first()
-                        val introAudio = IntroSplashGenerator.synthesizeIntroAudioClips(
-                            sampleRate = firstAudio.sampleRate,
-                            channels = firstAudio.channels,
-                            workDir = workDir
-                        )
-                        allBitmaps.addAll(introBitmaps)
-                        allAudioClips.addAll(introAudio)
-                        introCount = introBitmaps.size
-                    }
-
-                    progress(40, "Slide Capture", "Capturing crisp 1920x1080 slides...")
+                    // 2. Capture 1920x1080 Bitmaps via offscreen WebView
+                    progress(38, "Slide Capture", "Capturing crisp 1920x1080 slides...")
                     val slideBitmaps = OffscreenSlideCapturer.captureSlideBitmaps(
                         context = this@MainActivity,
                         slides = slides,
                         deckTitle = plan.deckTitle,
                         slideTheme = slideTheme
                     ) { done, count ->
-                        val pct = 40 + (done * 14 / count)
+                        val pct = 38 + (done * 16 / count)
                         progress(pct, "Slide Capture", "Captured 1080p frame $done/$count")
                     }
-                    allBitmaps.addAll(slideBitmaps)
-                    allAudioClips.addAll(slideAudioClips)
 
-                    // 3. Hardware MediaCodec H.264 + AAC MP4 assembly
+                    // 3. Hardware MediaCodec H.264 + AAC MP4 assembly (with 20fps animated Illumination-parody intro bumper)
                     val totalDur = try {
                         MediaCodecVideoAssembler.assembleMp4(
-                            slideBitmaps = allBitmaps,
-                            audioClips = allAudioClips,
+                            slideBitmaps = slideBitmaps,
+                            audioClips = slideAudioClips,
                             workDir = workDir,
                             outputMp4 = outMp4,
                             burnCaptions = burnCaptions,
                             crossfadeSec = crossfadeSec,
-                            introClipCount = introCount
+                            includeIntro = includeIntro
                         ) { pct, msg ->
                             progress(pct, "MediaCodec Mastering", msg)
                         }
                     } finally {
-                        allBitmaps.forEach { it.recycle() }
+                        slideBitmaps.forEach { it.recycle() }
                     }
 
                     latestMp4File = outMp4

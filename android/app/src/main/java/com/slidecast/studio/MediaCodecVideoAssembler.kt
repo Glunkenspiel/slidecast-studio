@@ -46,6 +46,39 @@ object MediaCodecVideoAssembler {
     private const val AUDIO_BITRATE = 128_000
     private const val TAIL_PAD_SEC = 0.55
 
+    suspend fun assembleIntroOnlyMp4(
+        workDir: File,
+        outputMp4: File
+    ): Double = withContext(Dispatchers.Default) {
+        workDir.mkdirs()
+        outputMp4.parentFile?.mkdirs()
+        val rawPcmFile = File(workDir, "intro_pcm.raw")
+        val introPcm = IntroSplashGenerator.synthesizeIntroStereo44k(TARGET_SAMPLE_RATE)
+        rawPcmFile.writeBytes(introPcm)
+        val dur = IntroSplashGenerator.INTRO_DURATION_SEC
+
+        val tempAudio = File(workDir, "intro_audio.m4a")
+        encodeAacAudioFromFile(rawPcmFile, TARGET_SAMPLE_RATE, TARGET_CHANNELS, tempAudio)
+        rawPcmFile.delete()
+
+        val tempVideo = File(workDir, "intro_video.mp4")
+        encodeH264Video(
+            bitmaps = emptyList(),
+            startOffsets = emptyList(),
+            segDurs = emptyList(),
+            totalDurationSec = dur,
+            cues = emptyList(),
+            fadeSec = 0.0,
+            introDurationSec = dur,
+            outputFile = tempVideo
+        ) {}
+
+        muxVideoAndAudio(tempVideo, tempAudio, outputMp4)
+        tempVideo.delete()
+        tempAudio.delete()
+        dur
+    }
+
     suspend fun assembleMp4(
         slideBitmaps: List<Bitmap>,
         audioClips: List<SynthesizedAudio>,
@@ -53,7 +86,7 @@ object MediaCodecVideoAssembler {
         outputMp4: File,
         burnCaptions: Boolean,
         crossfadeSec: Double,
-        introClipCount: Int = 0,
+        includeIntro: Boolean = true,
         onProgress: (Int, String) -> Unit
     ): Double = withContext(Dispatchers.Default) {
         require(slideBitmaps.isNotEmpty() && slideBitmaps.size == audioClips.size)
@@ -61,7 +94,7 @@ object MediaCodecVideoAssembler {
         workDir.mkdirs()
         outputMp4.parentFile?.mkdirs()
 
-        val fade = if (slideBitmaps.size > 1) crossfadeSec.coerceIn(0.0, TAIL_PAD_SEC - 0.05) else 0.0
+        val fade = crossfadeSec.coerceIn(0.0, TAIL_PAD_SEC - 0.05)
 
         // 1. Resample all clips to universal 44100 Hz Stereo PCM on disk (zero large heap spikes)
         onProgress(55, "Resampling jingle and narration to 44.1kHz stereo...")
@@ -72,19 +105,21 @@ object MediaCodecVideoAssembler {
         var cursor = 0.0
         val padBytes = ((TAIL_PAD_SEC * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
         val silenceBuf = ByteArray(padBytes)
+        val introDur = if (includeIntro) IntroSplashGenerator.INTRO_DURATION_SEC else 0.0
 
         rawPcmFile.outputStream().buffered().use { out ->
-            for ((idx, clip) in audioClips.withIndex()) {
+            if (includeIntro) {
+                val introPcm = IntroSplashGenerator.synthesizeIntroStereo44k(TARGET_SAMPLE_RATE)
+                out.write(introPcm)
+                cursor = introPcm.size.toDouble() / (TARGET_SAMPLE_RATE * TARGET_CHANNELS * 2)
+            }
+            for (clip in audioClips) {
                 startOffsets.add(cursor)
                 val resampled = resampleToTargetStereo(clip.pcmBytes, clip.sampleRate, clip.channels)
                 out.write(resampled)
-                val isMidIntro = idx < introClipCount - 1
-                val padDur = if (isMidIntro) 0.0 else TAIL_PAD_SEC
-                if (!isMidIntro) {
-                    out.write(silenceBuf)
-                }
+                out.write(silenceBuf)
                 val actualDur = resampled.size.toDouble() / (TARGET_SAMPLE_RATE * TARGET_CHANNELS * 2)
-                val segDur = actualDur + padDur
+                val segDur = actualDur + TAIL_PAD_SEC
                 segDurs.add(segDur)
                 for (cue in clip.cues) {
                     allCues.add(CaptionCue(cursor + cue.startSec, cursor + cue.endSec, cue.text))
@@ -103,8 +138,8 @@ object MediaCodecVideoAssembler {
         }
         rawPcmFile.delete()
 
-        // 3. Encode 1920x1080 H.264 video track with crossfades & burned-in captions
-        onProgress(72, "Encoding 1080p H.264 video with crossfades & captions...")
+        // 3. Encode 1920x1080 H.264 video track with 20fps Intro Bumper, crossfades & burned-in captions
+        onProgress(72, "Encoding 1080p H.264 video with intro bumper & captions...")
         val tempVideo = File(workDir, "video_only.mp4")
         encodeH264Video(
             bitmaps = slideBitmaps,
@@ -113,6 +148,7 @@ object MediaCodecVideoAssembler {
             totalDurationSec = totalDurationSec,
             cues = if (burnCaptions) allCues else emptyList(),
             fadeSec = fade,
+            introDurationSec = introDur,
             outputFile = tempVideo
         ) { ratio ->
             val pct = 72 + (ratio * 22).roundToInt()
@@ -317,6 +353,7 @@ object MediaCodecVideoAssembler {
         totalDurationSec: Double,
         cues: List<CaptionCue>,
         fadeSec: Double,
+        introDurationSec: Double = 0.0,
         outputFile: File,
         onFrameProgress: (Double) -> Unit
     ) {
@@ -394,30 +431,45 @@ object MediaCodecVideoAssembler {
 
             for (frame in 0 until totalFrames) {
                 val tSec = frame.toDouble() / FPS
-                val slideIdx = findSlideIndex(tSec, startOffsets)
-                val segEnd = startOffsets[slideIdx] + segDurs[slideIdx]
-                val fadeAlpha = if (fadeSec > 0.0 && slideIdx < bitmaps.lastIndex && tSec >= segEnd - fadeSec) {
-                    (((tSec - (segEnd - fadeSec)) / fadeSec).coerceIn(0.0, 1.0) * 255.0).roundToInt()
-                } else {
-                    0
-                }
-                val activeCaption = cues.firstOrNull { tSec >= it.startSec && tSec <= it.endSec }?.text
 
-                val needsRedraw = (slideIdx != lastSlideIdx) || (fadeAlpha != lastFadeAlpha) || (activeCaption != lastCaption)
-                if (needsRedraw) {
-                    blendPaint.alpha = 255
-                    canvas.drawBitmap(bitmaps[slideIdx], 0f, 0f, blendPaint)
-                    if (fadeAlpha > 0 && slideIdx + 1 < bitmaps.size) {
-                        blendPaint.alpha = fadeAlpha
-                        canvas.drawBitmap(bitmaps[slideIdx + 1], 0f, 0f, blendPaint)
-                    }
-                    if (!activeCaption.isNullOrBlank()) {
-                        drawCaptionBar(canvas, activeCaption, captionTextPaint, captionBgPaint)
+                if (tSec < introDurationSec || bitmaps.isEmpty()) {
+                    // Animated 20fps Conveyor Belt Illumination-parody intro bumper
+                    IntroSplashGenerator.drawIntroFrame(canvas, tSec)
+                    if (fadeSec > 0.0 && bitmaps.isNotEmpty() && tSec >= introDurationSec - fadeSec) {
+                        val alpha = (((tSec - (introDurationSec - fadeSec)) / fadeSec).coerceIn(0.0, 1.0) * 255.0).roundToInt()
+                        if (alpha > 0) {
+                            blendPaint.alpha = alpha
+                            canvas.drawBitmap(bitmaps[0], 0f, 0f, blendPaint)
+                        }
                     }
                     egl.uploadBitmap(compositeBmp)
-                    lastSlideIdx = slideIdx
-                    lastFadeAlpha = fadeAlpha
-                    lastCaption = activeCaption
+                    lastSlideIdx = -1
+                } else {
+                    val slideIdx = findSlideIndex(tSec, startOffsets)
+                    val segEnd = startOffsets[slideIdx] + segDurs[slideIdx]
+                    val fadeAlpha = if (fadeSec > 0.0 && slideIdx < bitmaps.lastIndex && tSec >= segEnd - fadeSec) {
+                        (((tSec - (segEnd - fadeSec)) / fadeSec).coerceIn(0.0, 1.0) * 255.0).roundToInt()
+                    } else {
+                        0
+                    }
+                    val activeCaption = cues.firstOrNull { tSec >= it.startSec && tSec <= it.endSec }?.text
+
+                    val needsRedraw = (slideIdx != lastSlideIdx) || (fadeAlpha != lastFadeAlpha) || (activeCaption != lastCaption)
+                    if (needsRedraw) {
+                        blendPaint.alpha = 255
+                        canvas.drawBitmap(bitmaps[slideIdx], 0f, 0f, blendPaint)
+                        if (fadeAlpha > 0 && slideIdx + 1 < bitmaps.size) {
+                            blendPaint.alpha = fadeAlpha
+                            canvas.drawBitmap(bitmaps[slideIdx + 1], 0f, 0f, blendPaint)
+                        }
+                        if (!activeCaption.isNullOrBlank()) {
+                            drawCaptionBar(canvas, activeCaption, captionTextPaint, captionBgPaint)
+                        }
+                        egl.uploadBitmap(compositeBmp)
+                        lastSlideIdx = slideIdx
+                        lastFadeAlpha = fadeAlpha
+                        lastCaption = activeCaption
+                    }
                 }
 
                 val ptsNs = (frame * 1_000_000_000L) / FPS
@@ -432,10 +484,10 @@ object MediaCodecVideoAssembler {
         } finally {
             compositeBmp.recycle()
             egl.release()
-            codec.stop()
-            codec.release()
-            if (muxerStarted) muxer.stop()
-            muxer.release()
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            if (muxerStarted) runCatching { muxer.stop() }
+            runCatching { muxer.release() }
         }
     }
 

@@ -798,20 +798,72 @@
     player.load();
     player.play().catch(() => {});
     $('btn-download-mp4').href = '/api/intro-preview.mp4';
-    $('video-meta-info').textContent = 'Conveyor Belt Intro Splash · 1920×1080 · 2.65s + Jingle';
+    $('video-meta-info').textContent = 'Conveyor Belt Intro Bumper · 1920×1080 · 3.60s + Jingle';
   });
 
-  // Animated Conveyor Belt launch splash (wordmark -> bulb appears -> bulb lights up -> fade out)
+  // Live Canvas Illumination-parody launch splash (floating bulb rides belt, falls off, cracks!)
   const splash = $('cb-splash');
-  if (splash) {
+  const splashCanvas = $('cb-splash-canvas');
+  if (splash && splashCanvas) {
+    const ctx = splashCanvas.getContext('2d');
+    const shards = [[-130,-160],[-85,-205],[-45,-130],[28,-175],[70,-145],[115,-190],[145,-120]];
+    let stopped = false;
     const dismiss = () => {
+      if (stopped) return;
+      stopped = true;
       splash.classList.add('fade-out');
       setTimeout(() => splash.classList.add('hidden'), 460);
     };
     splash.addEventListener('click', dismiss);
-    setTimeout(() => splash.classList.add('show-bulb'), 380);
-    setTimeout(() => splash.classList.add('lit'), 920);
-    setTimeout(dismiss, 2150);
+    const t0 = performance.now();
+    function tick(now) {
+      if (stopped) return;
+      const t = (now - t0) / 1000;
+      if (t >= 3.25) { dismiss(); return; }
+      const impact = 2.05, cracked = t >= impact;
+      const flick = (t >= 2.18 && t <= 2.24) || (t >= 2.34 && t <= 2.39);
+      const lit = !cracked || flick;
+      ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+      ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, 1920, 1080);
+      const sg = ctx.createLinearGradient(960, 0, 960, 920);
+      sg.addColorStop(0, `rgba(255,220,130,${lit ? 0.25 : 0.08})`);
+      sg.addColorStop(1, 'rgba(7,9,14,0)');
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(820,-20); ctx.lineTo(1100,-20); ctx.lineTo(1620,900); ctx.lineTo(300,900); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(160,888); ctx.lineTo(1760,888); ctx.stroke();
+      ctx.font = '900 92px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = lit ? '#fff9eb' : '#dce3ee';
+      if (!cracked) { ctx.fillText('CONVEYOR BELT', 960, 315); }
+      else { ctx.fillText('CONVEYOR BEL', 922, 315); ctx.save(); ctx.translate(1312, 315); ctx.rotate(0.15); ctx.fillText('T', 0, 6); ctx.restore(); }
+      const bL = 430, bR = 1310, bT = 660, bH = 52;
+      ctx.strokeStyle = '#283244'; ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(540,bT+bH); ctx.lineTo(510,888); ctx.moveTo(1190,bT+bH); ctx.lineTo(1220,888); ctx.stroke();
+      ctx.fillStyle = '#151c27'; ctx.strokeStyle = lit ? '#eab308' : '#475569'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(bL, bT, bR-bL, bH, 26); ctx.fill(); ctx.stroke();
+      for (let rx = bL+46; rx <= bR-40; rx += 132) { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(rx, bT+26, 14, 0, 6.28); ctx.stroke(); }
+      let bx, by, rot;
+      if (t < 1.55) { const u = t/1.55; bx = 510 + u*822; by = 538 + Math.sin(t*8)*11; rot = Math.sin(t*5)*0.06; }
+      else if (t < 1.68) { const u = (t-1.55)/0.13; bx = 1332 + u*26; by = 538 + u*8; rot = u*0.42; }
+      else if (t < impact) { const u = (t-1.68)/(impact-1.68); bx = 1358 + u*66; by = 546 + u*u*306; rot = 0.42 + u*1.42; }
+      else { bx = 1428; by = 852; rot = 1.84; }
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(rot);
+      if (lit) { const g = ctx.createRadialGradient(0,-18,8,0,-18,190); g.addColorStop(0,'rgba(255,240,180,0.68)'); g.addColorStop(1,'rgba(255,180,40,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,-18,190,0,6.28); ctx.fill(); }
+      ctx.fillStyle = lit ? '#ffd666' : 'rgba(148,163,184,0.14)'; ctx.strokeStyle = lit ? '#fbbf24' : '#64748b'; ctx.lineWidth = 4;
+      ctx.beginPath();
+      if (!cracked) { ctx.arc(0,-24,46,2.45,6.97); ctx.lineTo(18,34); ctx.lineTo(-18,34); ctx.closePath(); }
+      else { ctx.moveTo(-18,34); ctx.arc(0,-24,46,2.45,4.2); ctx.lineTo(-8,-46); ctx.lineTo(6,-64); ctx.lineTo(16,-38); ctx.lineTo(36,-48); ctx.lineTo(22,12); ctx.lineTo(18,34); ctx.closePath(); }
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#334155'; ctx.fillRect(-18,34,36,20);
+      ctx.restore();
+      if (cracked) {
+        const dt = Math.min(0.65, t - impact);
+        ctx.fillStyle = 'rgba(226,240,255,0.7)';
+        for (const [vx, vy] of shards) {
+          const sx = 1428 + vx*2*dt, sy = Math.min(883, 855 + vy*2*dt + 680*dt*dt);
+          ctx.fillRect(sx, sy, 14, 10);
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
   }
 
   init();

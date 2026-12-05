@@ -1,182 +1,576 @@
 package com.slidecast.studio
 
-import java.io.File
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Random
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * Generates the 2.65s "Conveyor Belt" intro splash keyframes (1920x1080 HTML/SVG)
- * and matching synthesized studio jingle PCM synced to the incandescent bulb ignition.
+ * Illumination-parody 3.60s Studio Bumper ("CONVEYOR BELT"):
+ * A glowing floating incandescent lightbulb glides proudly along a moving conveyor belt
+ * under a grand theatrical spotlight + angelic choir swell... rolls right off the edge,
+ * plummets with a falling whistle, and cracks on the studio floor with sparks & glass shards!
  */
 object IntroSplashGenerator {
 
-    private data class Note(
-        val startSec: Double,
-        val freqHz: Double,
-        val durSec: Double,
-        val amp: Double,
-        val warmth: Double
+    const val INTRO_DURATION_SEC = 3.60
+    private const val IMPACT_SEC = 2.35
+    private const val WIDTH = 1920f
+    private const val HEIGHT = 1080f
+
+    private data class ShardSpec(
+        val vx: Float,
+        val vy: Float,
+        val rotSpeed: Float,
+        val size: Float
     )
 
-    private val JINGLE_NOTES = listOf(
-        Note(0.14, 261.63, 0.32, 0.18, 0.35),  // C4 conveyor pulse 1
-        Note(0.46, 392.00, 0.34, 0.19, 0.35),  // G4 conveyor pulse 2
-        Note(0.76, 440.00, 0.28, 0.15, 0.30),  // A4 lift
-        // Bulb ignites at 1.05s:
-        Note(1.05, 523.25, 1.45, 0.24, 0.50),  // C5 warm glow
-        Note(1.11, 659.25, 1.38, 0.20, 0.45),  // E5
-        Note(1.17, 783.99, 1.32, 0.19, 0.45),  // G5
-        Note(1.24, 1174.66, 1.25, 0.15, 0.35)  // D6 incandescent sparkle
+    private val SHARDS = listOf(
+        ShardSpec(-260f, -320f, -5.2f, 22f),
+        ShardSpec(-175f, -410f,  6.4f, 18f),
+        ShardSpec( -95f, -260f, -4.1f, 25f),
+        ShardSpec( -25f, -450f,  7.8f, 16f),
+        ShardSpec(  55f, -350f, -6.5f, 21f),
+        ShardSpec( 130f, -290f,  5.1f, 24f),
+        ShardSpec( 210f, -390f, -7.2f, 17f),
+        ShardSpec( 290f, -240f,  4.6f, 20f),
+        ShardSpec(-330f, -190f, -3.8f, 15f)
     )
 
-    // 3 timed visual stages matching the jingle (total = 2.65s)
-    val STAGE_SPECS = listOf(
-        "text_only" to 0.55,
-        "bulb_off" to 0.50,
-        "bulb_on" to 1.60
-    )
-
-    fun introHtmlList(): List<String> = STAGE_SPECS.map { (stage, _) -> splashFrameHtml(stage) }
-
-    fun synthesizeIntroAudioClips(
-        sampleRate: Int,
-        channels: Int,
-        workDir: File
-    ): List<SynthesizedAudio> {
-        val totalSec = STAGE_SPECS.sumOf { it.second }
-        val totalSamples = (totalSec * sampleRate).roundToInt()
-        val mix = DoubleArray(totalSamples)
-
-        for (note in JINGLE_NOTES) {
-            val startI = (note.startSec * sampleRate).roundToInt().coerceIn(0, totalSamples)
-            val endI = ((note.startSec + note.durSec) * sampleRate).roundToInt().coerceIn(0, totalSamples)
-            val attack = maxOf(1, (0.012 * sampleRate).roundToInt())
-            for (i in startI until endI) {
-                val t = (i - startI).toDouble() / sampleRate
-                val env = min(1.0, (i - startI).toDouble() / attack) * exp(-t * (3.2 / maxOf(0.25, note.durSec)))
-                val s = sin(2.0 * PI * note.freqHz * t) +
-                    note.warmth * 0.38 * sin(2.0 * PI * (note.freqHz * 2.0) * t) +
-                    note.warmth * 0.14 * sin(2.0 * PI * (note.freqHz * 3.0) * t)
-                mix[i] += s * note.amp * env
-            }
-        }
-
-        val fadeSamples = (0.18 * sampleRate).roundToInt()
-        val clips = mutableListOf<SynthesizedAudio>()
-        var sampleCursor = 0
-
-        for ((idx, spec) in STAGE_SPECS.withIndex()) {
-            val durSec = spec.second
-            val count = if (idx == STAGE_SPECS.lastIndex) {
-                totalSamples - sampleCursor
-            } else {
-                (durSec * sampleRate).roundToInt()
-            }.coerceAtLeast(1)
-
-            val buf = ByteBuffer.allocate(count * channels * 2).order(ByteOrder.LITTLE_ENDIAN)
-            for (k in 0 until count) {
-                val globalIdx = sampleCursor + k
-                var v = if (globalIdx < mix.size) mix[globalIdx] else 0.0
-                if (globalIdx >= totalSamples - fadeSamples) {
-                    v *= (totalSamples - globalIdx).toDouble() / maxOf(1, fadeSamples)
-                }
-                val pcm16 = (tanh(v).coerceIn(-0.95, 0.95) * 32767.0).roundToInt().toShort()
-                for (c in 0 until channels) {
-                    buf.putShort(pcm16)
-                }
-            }
-            sampleCursor += count
-
-            clips.add(
-                SynthesizedAudio(
-                    wavFile = File(workDir, "intro_$idx.pcm"),
-                    sampleRate = sampleRate,
-                    channels = channels,
-                    pcmBytes = buf.array(),
-                    durationSec = count.toDouble() / sampleRate,
-                    cues = emptyList()
-                )
-            )
-        }
-        return clips
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 94f
+        letterSpacing = 0.06f
+    }
+    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textSize = 22f
+        letterSpacing = 0.32f
+        textAlign = Paint.Align.CENTER
     }
 
-    private fun splashFrameHtml(stage: String): String {
-        val showBulb = stage == "bulb_off" || stage == "bulb_on"
-        val isLit = stage == "bulb_on"
-        val bulbOpacity = if (showBulb) "1" else "0"
-        val glowOpacity = if (isLit) "1" else "0"
-        val filamentStroke = if (isLit) "#fff6cc" else "#4b5563"
-        val glassFill = if (isLit) "url(#litGlass)" else "rgba(255,255,255,0.03)"
-        val glassStroke = if (isLit) "#f5b841" else "#475569"
-        val wordColor = if (isLit) "#fff8e7" else "#e5e9f0"
-        val wordShadow = if (isLit) "0 0 42px rgba(255, 200, 87, 0.42)" else "none"
-        val beltAccent = if (isLit) "#f5b841" else "#64748b"
-        val tagColor = if (isLit) "#e8a838" else "#6b7688"
+    /** Draw exact 1920x1080 animation frame at time [tSec] (0.0 .. 3.60s). */
+    fun drawIntroFrame(canvas: Canvas, tSec: Double) {
+        val t = tSec.toFloat()
+        val isCracked = tSec >= IMPACT_SEC
+        val flicker1 = tSec in 2.50..2.56
+        val flicker2 = tSec in 2.68..2.73
+        val isLit = (!isCracked) || flicker1 || flicker2
+        val stageGlow = when {
+            !isCracked -> min(1f, t / 0.5f)
+            flicker1 || flicker2 -> 0.65f
+            else -> 0.22f
+        }
 
-        return """<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8" />
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0c0f14; font-family: 'Roboto', sans-serif; }
-  .stage { position: relative; width: 1920px; height: 1080px; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0c0f14; }
-  .ambient-glow { position: absolute; width: 980px; height: 980px; top: 40px; left: 50%; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(circle, rgba(255,209,102,0.34) 0%, rgba(232,168,56,0.13) 38%, transparent 70%); opacity: $glowOpacity; }
-  .bulb-wrap { position: relative; z-index: 2; margin-bottom: 34px; opacity: $bulbOpacity; }
-  .wordmark { position: relative; z-index: 2; font-size: 112px; font-weight: 800; letter-spacing: -0.03em; color: $wordColor; text-shadow: $wordShadow; line-height: 1; }
-  .belt-track { position: relative; z-index: 2; margin-top: 30px; width: 680px; height: 14px; border-radius: 99px; border: 2px solid $beltAccent; background: rgba(255,255,255,0.03); display: flex; align-items: center; justify-content: space-between; padding: 0 18px; }
-  .roller { width: 6px; height: 6px; border-radius: 50%; background: $beltAccent; }
-  .tagline { position: relative; z-index: 2; margin-top: 26px; font-size: 24px; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: $tagColor; }
-</style>
-</head>
-<body>
-  <div class="stage">
-    <div class="ambient-glow"></div>
-    <div class="bulb-wrap">
-      <svg width="320" height="320" viewBox="0 0 320 320" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <radialGradient id="litGlass" cx="50%" cy="44%" r="55%">
-            <stop offset="0%" stop-color="#fffbeb" stop-opacity="0.98"/>
-            <stop offset="42%" stop-color="#ffd166" stop-opacity="0.72"/>
-            <stop offset="85%" stop-color="#e89a25" stop-opacity="0.28"/>
-            <stop offset="100%" stop-color="#e89a25" stop-opacity="0.06"/>
-          </radialGradient>
-        </defs>
-        <g stroke="#ffd166" stroke-width="5" stroke-linecap="round" opacity="$glowOpacity">
-          <line x1="160" y1="16" x2="160" y2="42"/>
-          <line x1="68" y1="54" x2="86" y2="72"/>
-          <line x1="252" y1="54" x2="234" y2="72"/>
-          <line x1="34" y1="142" x2="62" y2="142"/>
-          <line x1="286" y1="142" x2="258" y2="142"/>
-          <line x1="66" y1="224" x2="88" y2="208"/>
-          <line x1="254" y1="224" x2="232" y2="208"/>
-        </g>
-        <path d="M160 58 C110 58 76 94 76 142 C76 174 96 196 112 218 C119 228 122 238 122 248 L198 248 C198 238 201 228 208 218 C224 196 244 174 244 142 C244 94 210 58 160 58 Z"
-              fill="$glassFill" stroke="$glassStroke" stroke-width="5"/>
-        <path d="M138 248 L142 174 M182 248 L178 174" stroke="$filamentStroke" stroke-width="3.5" fill="none"/>
-        <path d="M142 174 Q148 152 154 172 Q160 152 166 172 Q172 152 178 174"
-              stroke="$filamentStroke" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-        <rect x="124" y="248" width="72" height="16" rx="4" fill="#334155" stroke="#64748b" stroke-width="2.5"/>
-        <rect x="128" y="266" width="64" height="14" rx="4" fill="#273244" stroke="#64748b" stroke-width="2.5"/>
-        <path d="M138 280 L182 280 L172 296 L148 296 Z" fill="#1e293b" stroke="#64748b" stroke-width="2.5"/>
-      </svg>
-    </div>
-    <div class="wordmark">Conveyor Belt</div>
-    <div class="belt-track">
-      <span class="roller"></span><span class="roller"></span><span class="roller"></span>
-      <span class="roller"></span><span class="roller"></span><span class="roller"></span>
-      <span class="roller"></span><span class="roller"></span><span class="roller"></span>
-    </div>
-    <div class="tagline">IDEAS IN MOTION</div>
-  </div>
-</body>
-</html>"""
+        // 1. Deep cinema dark stage
+        canvas.drawColor(Color.rgb(7, 9, 14))
+
+        // 2. Grand "Illumination"-style overhead theatrical spotlight cone
+        val spotPath = Path().apply {
+            moveTo(820f, -20f)
+            lineTo(1100f, -20f)
+            lineTo(1620f, 900f)
+            lineTo(300f, 900f)
+            close()
+        }
+        val topAlpha = ((0.24f * stageGlow + 0.05f) * 255).roundToInt().coerceIn(0, 255)
+        val midAlpha = ((0.10f * stageGlow + 0.03f) * 255).roundToInt().coerceIn(0, 255)
+        fillPaint.shader = LinearGradient(
+            960f, 0f, 960f, 920f,
+            intArrayOf(
+                Color.argb(topAlpha, 255, 220, 130),
+                Color.argb(midAlpha, 232, 168, 56),
+                Color.argb(0, 7, 9, 14)
+            ),
+            floatArrayOf(0f, 0.65f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(spotPath, fillPaint)
+        fillPaint.shader = null
+
+        // Floor horizon line
+        strokePaint.color = Color.argb(56, 148, 163, 184)
+        strokePaint.strokeWidth = 2f
+        canvas.drawLine(160f, 888f, 1760f, 888f, strokePaint)
+
+        // 3. "CONVEYOR BELT" Illuminated Studio Title (final 'T' tilts slightly when bulb cracks!)
+        val titleAlpha = (min(1f, t / 0.55f) * 255).roundToInt().coerceIn(0, 255)
+        titlePaint.color = if (isLit) {
+            Color.argb(titleAlpha, 255, 249, 235)
+        } else {
+            Color.argb(titleAlpha, 220, 227, 238)
+        }
+        if (isLit) {
+            titlePaint.setShadowLayer(34f, 0f, 0f, Color.argb((140 * stageGlow).roundToInt(), 255, 204, 92))
+        } else {
+            titlePaint.clearShadowLayer()
+        }
+
+        val fullText = "CONVEYOR BELT"
+        val prefix = "CONVEYOR BEL"
+        if (!isCracked) {
+            titlePaint.textAlign = Paint.Align.CENTER
+            canvas.drawText(fullText, 960f, 340f, titlePaint)
+        } else {
+            titlePaint.textAlign = Paint.Align.LEFT
+            val fullW = titlePaint.measureText(fullText)
+            val prefW = titlePaint.measureText(prefix)
+            val tW = titlePaint.measureText("T")
+            val startX = 960f - fullW / 2f
+            canvas.drawText(prefix, startX, 340f, titlePaint)
+            canvas.save()
+            val tiltDeg = min(1f, ((tSec - IMPACT_SEC) / 0.12).toFloat()) * 8f
+            canvas.translate(startX + prefW + tW / 2f, 340f)
+            canvas.rotate(tiltDeg)
+            titlePaint.textAlign = Paint.Align.CENTER
+            canvas.drawText("T", 0f, 6f, titlePaint)
+            canvas.restore()
+        }
+        titlePaint.clearShadowLayer()
+
+        subPaint.color = if (isLit) {
+            Color.argb(titleAlpha, 232, 168, 56)
+        } else {
+            Color.argb(titleAlpha, 100, 116, 139)
+        }
+        canvas.drawText("ILLUMINATED STORIES IN MOTION", 960f, 405f, subPaint)
+
+        // 4. Industrial Conveyor Belt (x = 430..1310, y = 660..712)
+        val beltLeft = 430f
+        val beltRight = 1310f
+        val beltTop = 660f
+        val beltH = 52f
+
+        // Support legs
+        strokePaint.color = Color.rgb(40, 50, 68)
+        strokePaint.strokeWidth = 14f
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        canvas.drawLine(540f, beltTop + beltH, 510f, 888f, strokePaint)
+        canvas.drawLine(1190f, beltTop + beltH, 1220f, 888f, strokePaint)
+
+        // Belt housing
+        val beltRect = RectF(beltLeft, beltTop, beltRight, beltTop + beltH)
+        fillPaint.color = Color.rgb(21, 28, 39)
+        canvas.drawRoundRect(beltRect, 26f, 26f, fillPaint)
+        strokePaint.color = if (isLit) Color.rgb(234, 179, 8) else Color.rgb(71, 85, 105)
+        strokePaint.strokeWidth = 4f
+        canvas.drawRoundRect(beltRect, 26f, 26f, strokePaint)
+
+        // Moving belt treads along top
+        val beltDist = if (tSec < IMPACT_SEC) {
+            (tSec * 240.0).toFloat()
+        } else {
+            (IMPACT_SEC * 240.0 + (tSec - IMPACT_SEC) * 40.0).toFloat()
+        }
+        canvas.save()
+        canvas.clipRect(beltLeft + 20f, beltTop - 8f, beltRight - 20f, beltTop + 4f)
+        fillPaint.color = if (isLit) Color.rgb(251, 191, 36) else Color.rgb(100, 116, 139)
+        var tx = beltLeft - 40f + (beltDist % 44f)
+        while (tx < beltRight + 40f) {
+            canvas.drawRoundRect(RectF(tx, beltTop - 5f, tx + 18f, beltTop + 1f), 2f, 2f, fillPaint)
+            tx += 44f
+        }
+        canvas.restore()
+
+        // Spinning rollers inside belt
+        val rollerDeg = beltDist * 3.4f
+        var rx = beltLeft + 46f
+        while (rx <= beltRight - 40f) {
+            canvas.save()
+            canvas.translate(rx, beltTop + beltH / 2f)
+            canvas.rotate(rollerDeg)
+            fillPaint.color = Color.rgb(38, 49, 66)
+            canvas.drawCircle(0f, 0f, 15f, fillPaint)
+            strokePaint.color = Color.rgb(100, 116, 139)
+            strokePaint.strokeWidth = 2.5f
+            canvas.drawCircle(0f, 0f, 15f, strokePaint)
+            canvas.drawLine(-11f, 0f, 11f, 0f, strokePaint)
+            canvas.drawLine(0f, -11f, 0f, 11f, strokePaint)
+            canvas.restore()
+            rx += 132f
+        }
+
+        // 5. Floating -> Edge-Hang -> Falling -> Cracked Incandescent Lightbulb!
+        val bx: Float
+        val by: Float
+        val rotDeg: Float
+
+        when {
+            tSec < 1.85 -> {
+                val u = (tSec / 1.85).toFloat()
+                bx = 510f + u * (1332f - 510f)
+                by = 538f + sin(t * 7.5f) * 11f
+                rotDeg = sin(t * 5.2f) * 3.5f
+
+                // Warm levitation glow on belt below floating bulb
+                if (bx <= beltRight + 20f) {
+                    fillPaint.shader = RadialGradient(
+                        bx, beltTop, 95f,
+                        Color.argb(140, 255, 210, 90),
+                        Color.argb(0, 255, 210, 90),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(bx - 100f, beltTop - 16f, bx + 100f, beltTop + 16f, fillPaint)
+                    fillPaint.shader = null
+                }
+            }
+            tSec < 1.98 -> {
+                val u = ((tSec - 1.85) / 0.13).toFloat()
+                bx = 1332f + u * 26f
+                by = 538f + u * 8f
+                rotDeg = u * 24f
+            }
+            tSec < IMPACT_SEC -> {
+                val u = ((tSec - 1.98) / (IMPACT_SEC - 1.98)).toFloat()
+                bx = 1358f + u * 66f
+                by = 546f + (u * u) * (846f - 546f)
+                rotDeg = 24f + u * 82f
+            }
+            else -> {
+                val dt = (tSec - IMPACT_SEC).toFloat()
+                val bounce = maxOf(0f, 1f - dt / 0.16f) * abs(sin(dt * 28f)) * 12f
+                bx = 1428f
+                by = 852f - bounce
+                rotDeg = 106f
+            }
+        }
+
+        canvas.save()
+        canvas.translate(bx, by)
+        canvas.rotate(rotDeg)
+        drawBulb(canvas, isLit, isCracked, if (isLit) (if (isCracked) 0.55f else 1f) else 0f)
+        canvas.restore()
+
+        // 6. Impact spark flash + skittering glass shards + smoke wisp
+        if (isCracked) {
+            val dt = (tSec - IMPACT_SEC).toFloat()
+
+            if (dt < 0.13f) {
+                val fa = ((1f - dt / 0.13f) * 255).roundToInt().coerceIn(0, 255)
+                strokePaint.color = Color.argb(fa, 255, 245, 180)
+                strokePaint.strokeWidth = 4f
+                for (i in 0 until 10) {
+                    val ang = (i / 10.0) * PI * 2.0
+                    val r1 = 18f + dt * 180f
+                    val r2 = 48f + dt * 360f
+                    canvas.drawLine(
+                        1428f + cos(ang).toFloat() * r1,
+                        860f + sin(ang).toFloat() * r1,
+                        1428f + cos(ang).toFloat() * r2,
+                        860f + sin(ang).toFloat() * r2,
+                        strokePaint
+                    )
+                }
+            }
+
+            for (s in SHARDS) {
+                val physT = min(dt, 0.72f)
+                val sx = 1428f + s.vx * physT
+                var sy = 855f + s.vy * physT + 0.5f * 1350f * physT * physT
+                if (sy > 882f) {
+                    val over = sy - 882f
+                    sy = 882f - min(26f, over * 0.25f) * maxOf(0f, 1f - dt * 1.3f)
+                }
+                canvas.save()
+                canvas.translate(sx, min(883f, sy))
+                canvas.rotate((s.rotSpeed * physT * 57.3f))
+                val shardPath = Path().apply {
+                    moveTo(0f, -s.size * 0.5f)
+                    lineTo(s.size * 0.45f, s.size * 0.4f)
+                    lineTo(-s.size * 0.4f, s.size * 0.3f)
+                    close()
+                }
+                fillPaint.color = Color.argb(166, 226, 240, 255)
+                canvas.drawPath(shardPath, fillPaint)
+                strokePaint.color = Color.argb(140, 251, 191, 36)
+                strokePaint.strokeWidth = 1.5f
+                canvas.drawPath(shardPath, strokePaint)
+                canvas.restore()
+            }
+
+            if (dt in 0.08f..1.25f) {
+                val su = (dt - 0.08f) / 1.17f
+                val sa = (sin(min(1f, su) * PI.toFloat()) * 90f).roundToInt().coerceIn(0, 255)
+                fillPaint.color = Color.argb(sa, 148, 163, 184)
+                for (k in 0..2) {
+                    val py = 830f - su * 110f - k * 24f
+                    val px = 1424f + sin(su * 6f + k) * 16f
+                    canvas.drawCircle(px, py, 10f + k * 5f + su * 12f, fillPaint)
+                }
+            }
+        }
+    }
+
+    private fun drawBulb(canvas: Canvas, isLit: Boolean, isCracked: Boolean, glowStrength: Float) {
+        if (glowStrength > 0.01f) {
+            fillPaint.shader = RadialGradient(
+                0f, -18f, 220f,
+                intArrayOf(
+                    Color.argb((184 * glowStrength).roundToInt(), 255, 244, 196),
+                    Color.argb((87 * glowStrength).roundToInt(), 255, 200, 75),
+                    Color.argb(0, 255, 180, 40)
+                ),
+                floatArrayOf(0f, 0.35f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(0f, -18f, 220f, fillPaint)
+            fillPaint.shader = null
+
+            strokePaint.color = Color.argb((216 * glowStrength).roundToInt(), 255, 218, 110)
+            strokePaint.strokeWidth = 4f
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            var a = -PI * 0.85
+            while (a <= PI * 0.85) {
+                canvas.drawLine(
+                    (cos(a) * 68.0).toFloat(), -22f + (sin(a) * 68.0).toFloat(),
+                    (cos(a) * 96.0).toFloat(), -22f + (sin(a) * 96.0).toFloat(),
+                    strokePaint
+                )
+                a += PI * 0.24
+            }
+        }
+
+        val globe = Path()
+        if (!isCracked) {
+            globe.addArc(RectF(-48f, -72f, 48f, 24f), 140f, 260f)
+            globe.quadTo(24f, 18f, 20f, 34f)
+            globe.lineTo(-20f, 34f)
+            globe.quadTo(-24f, 18f, -37f, 7f)
+            globe.close()
+        } else {
+            globe.moveTo(-20f, 34f)
+            globe.quadTo(-24f, 18f, -37f, 6f)
+            globe.arcTo(RectF(-48f, -72f, 48f, 24f), 140f, 98f, false)
+            globe.lineTo(-10f, -48f)
+            globe.lineTo(2f, -66f)
+            globe.lineTo(14f, -40f)
+            globe.lineTo(34f, -52f)
+            globe.lineTo(26f, -18f)
+            globe.lineTo(44f, -4f)
+            globe.lineTo(22f, 12f)
+            globe.lineTo(20f, 34f)
+            globe.close()
+        }
+
+        if (isLit) {
+            fillPaint.shader = RadialGradient(
+                0f, -25f, 50f,
+                intArrayOf(
+                    Color.argb(250, 255, 253, 235),
+                    Color.argb(210, 255, 212, 102),
+                    Color.argb(90, 232, 158, 36)
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            strokePaint.color = Color.rgb(251, 191, 36)
+        } else {
+            fillPaint.shader = null
+            fillPaint.color = Color.argb(28, 148, 163, 184)
+            strokePaint.color = Color.rgb(100, 116, 139)
+        }
+        strokePaint.strokeWidth = 3.5f
+        canvas.drawPath(globe, fillPaint)
+        fillPaint.shader = null
+        canvas.drawPath(globe, strokePaint)
+
+        if (isCracked) {
+            strokePaint.color = Color.argb(165, 226, 232, 240)
+            strokePaint.strokeWidth = 2.2f
+            val cracks = Path().apply {
+                moveTo(-10f, -48f); lineTo(-4f, -12f); lineTo(-22f, 6f)
+                moveTo(14f, -40f); lineTo(6f, -6f); lineTo(18f, 14f)
+            }
+            canvas.drawPath(cracks, strokePaint)
+        }
+
+        // Tungsten filament
+        strokePaint.color = if (isLit) Color.rgb(255, 251, 235) else Color.rgb(71, 85, 105)
+        strokePaint.strokeWidth = if (isLit) 3.8f else 2.8f
+        val fil = Path().apply {
+            moveTo(-10f, 34f)
+            lineTo(-13f, -14f)
+            lineTo(-6f, -26f)
+            lineTo(0f, -14f)
+            lineTo(6f, -26f)
+            lineTo(13f, -12f)
+            lineTo(10f, 34f)
+        }
+        canvas.drawPath(fil, strokePaint)
+
+        // Screw base
+        fillPaint.color = Color.rgb(51, 65, 85)
+        strokePaint.color = Color.rgb(148, 163, 184)
+        strokePaint.strokeWidth = 2f
+        val r1 = RectF(-20f, 34f, 20f, 44f)
+        val r2 = RectF(-18f, 45f, 18f, 54f)
+        canvas.drawRoundRect(r1, 3f, 3f, fillPaint)
+        canvas.drawRoundRect(r1, 3f, 3f, strokePaint)
+        canvas.drawRoundRect(r2, 3f, 3f, fillPaint)
+        canvas.drawRoundRect(r2, 3f, 3f, strokePaint)
+
+        val tip = Path().apply {
+            moveTo(-11f, 54f); lineTo(11f, 54f); lineTo(6f, 63f); lineTo(-6f, 63f); close()
+        }
+        fillPaint.color = Color.rgb(30, 41, 59)
+        canvas.drawPath(tip, fillPaint)
+    }
+
+    /** Synthesize 3.60s 44100Hz Stereo 16-bit PCM jingle matching the Illumination-parody gag. */
+    fun synthesizeIntroStereo44k(sampleRate: Int = 44100): ByteArray {
+        val numSamples = (INTRO_DURATION_SEC * sampleRate).roundToInt()
+        val left = DoubleArray(numSamples)
+        val right = DoubleArray(numSamples)
+        val rng = Random(42L)
+
+        // 1. 0.00s - 1.85s: Grand angelic Fmaj9 choir swell
+        val choir = arrayOf(
+            Triple(174.61, 0.11, -0.10),
+            Triple(261.63, 0.11,  0.10),
+            Triple(349.23, 0.13, -0.20),
+            Triple(440.00, 0.12,  0.20),
+            Triple(523.25, 0.11, -0.15),
+            Triple(659.25, 0.09,  0.15),
+            Triple(783.99, 0.08,  0.00)
+        )
+        val swellEnd = min(numSamples, (1.86 * sampleRate).roundToInt())
+        for (i in 0 until swellEnd) {
+            val t = i.toDouble() / sampleRate
+            val attack = min(1.0, t / 0.55)
+            val cutoff = if (t > 1.83) min(1.0, (1.86 - t) / 0.03) else 1.0
+            val env = attack * cutoff * (0.85 + 0.15 * (t / 1.85))
+            var lSum = 0.0
+            var rSum = 0.0
+            for ((f, amp, pan) in choir) {
+                val vib = 1.0 + 0.0025 * sin(2.0 * PI * 5.2 * t)
+                val sig = (
+                    0.70 * sin(2.0 * PI * f * vib * t) +
+                        0.22 * sin(2.0 * PI * (f * 2.0) * t) +
+                        0.08 * sin(2.0 * PI * (f * 3.0) * t)
+                    ) * amp
+                lSum += sig * (0.5 - 0.35 * pan)
+                rSum += sig * (0.5 + 0.35 * pan)
+            }
+            left[i] += lSum * env
+            right[i] += rSum * env
+        }
+
+        // Subtle conveyor roller ticks
+        var tickT = 0.12
+        while (tickT < 1.84) {
+            val ti0 = (tickT * sampleRate).roundToInt()
+            val ti1 = min(numSamples, ti0 + (0.035 * sampleRate).roundToInt())
+            for (i in ti0 until ti1) {
+                val dt = (i - ti0).toDouble() / sampleRate
+                val tenv = exp(-dt * 110.0) * 0.08
+                val click = sin(2.0 * PI * 145.0 * dt) + 0.4 * (rng.nextDouble() * 2.0 - 1.0)
+                left[i] += click * tenv
+                right[i] += click * tenv
+            }
+            tickT += 0.16
+        }
+
+        // 2. 1.96s - 2.35s: Falling whistle pitch drop
+        val fallStart = (1.96 * sampleRate).roundToInt()
+        val fallEnd = min(numSamples, (2.35 * sampleRate).roundToInt())
+        var phase = 0.0
+        for (i in fallStart until fallEnd) {
+            val u = (i - fallStart).toDouble() / maxOf(1, fallEnd - fallStart)
+            val freq = 940.0 * (230.0 / 940.0).pow(u.pow(1.25))
+            phase += 2.0 * PI * freq / sampleRate
+            val fenv = sin(PI * min(1.0, u * 1.15)) * 0.22
+            val w = sin(phase)
+            left[i] += w * fenv * 0.85
+            right[i] += w * fenv * 1.15
+        }
+
+        // 3. 2.35s: Glass lightbulb CRACK + crystal shard tinkles
+        val crackI0 = (2.35 * sampleRate).roundToInt()
+        val crackLen = (0.42 * sampleRate).roundToInt()
+        var prevN = 0.0
+        val pings = arrayOf(
+            doubleArrayOf(0.000, 2480.0, 0.11, 0.24),
+            doubleArrayOf(0.006, 3720.0, 0.09, 0.20),
+            doubleArrayOf(0.015, 5180.0, 0.08, 0.16),
+            doubleArrayOf(0.055, 4250.0, 0.12, 0.13),
+            doubleArrayOf(0.110, 3190.0, 0.10, 0.11),
+            doubleArrayOf(0.175, 4860.0, 0.09, 0.09),
+            doubleArrayOf(0.240, 3620.0, 0.08, 0.07)
+        )
+        for (k in 0 until crackLen) {
+            val idx = crackI0 + k
+            if (idx >= numSamples) break
+            val dt = k.toDouble() / sampleRate
+            val rawN = rng.nextDouble() * 2.0 - 1.0
+            val hpN = rawN - prevN
+            prevN = rawN
+            val pop = hpN * exp(-dt * 58.0) * 0.55
+            val hollow = sin(2.0 * PI * 410.0 * dt) * exp(-dt * 42.0) * 0.28
+            var sig = pop + hollow
+            for (p in pings) {
+                if (dt >= p[0]) {
+                    val pdt = dt - p[0]
+                    sig += sin(2.0 * PI * p[1] * pdt) * exp(-pdt * (5.0 / p[2])) * p[3]
+                }
+            }
+            left[idx] += sig * 0.80
+            right[idx] += sig * 1.20
+        }
+
+        // 4. 2.50s & 2.68s: Two electric filament buzz-flickers + comedic C3 pluck at 2.88s
+        for ((zs, zd) in arrayOf(2.50 to 0.055, 2.68 to 0.048)) {
+            val zi0 = (zs * sampleRate).roundToInt()
+            val zi1 = min(numSamples, ((zs + zd) * sampleRate).roundToInt())
+            for (i in zi0 until zi1) {
+                val dt = (i - zi0).toDouble() / sampleRate
+                val sq = if (sin(2.0 * PI * 980.0 * dt) > 0.0) 1.0 else -1.0
+                val buzz = (0.5 * sin(2.0 * PI * 120.0 * dt) + 0.35 * sin(2.0 * PI * 360.0 * dt) + 0.25 * sq) * 0.14
+                left[i] += buzz * 0.85
+                right[i] += buzz * 1.15
+            }
+        }
+
+        val p0 = (2.88 * sampleRate).roundToInt()
+        val p1 = min(numSamples, (3.32 * sampleRate).roundToInt())
+        for (i in p0 until p1) {
+            val dt = (i - p0).toDouble() / sampleRate
+            val penv = min(1.0, dt / 0.008) * exp(-dt * 9.5) * 0.22
+            val pluck = sin(2.0 * PI * 130.81 * dt) + 0.35 * sin(2.0 * PI * 261.63 * dt)
+            left[i] += pluck * penv
+            right[i] += pluck * penv
+        }
+
+        val fadeSamples = (0.16 * sampleRate).roundToInt()
+        val out = ByteBuffer.allocate(numSamples * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until numSamples) {
+            val fade = if (i >= numSamples - fadeSamples) {
+                (numSamples - i).toDouble() / maxOf(1, fadeSamples)
+            } else 1.0
+            val lv = (tanh(left[i] * fade).coerceIn(-0.95, 0.95) * 32767.0).roundToInt().toShort()
+            val rv = (tanh(right[i] * fade).coerceIn(-0.95, 0.95) * 32767.0).roundToInt().toShort()
+            out.putShort(lv)
+            out.putShort(rv)
+        }
+        return out.array()
     }
 }

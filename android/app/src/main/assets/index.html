@@ -292,7 +292,12 @@
         $('v-player').load();
         toast('1080p MP4 rendered and saved to Movies/SlideCastStudio!');
       } else {
-        toast(d.error || 'Render failed.');
+        const errMsg = d.error || 'Render failed.';
+        $('p-stage').textContent = 'Render Failed';
+        state.logs.push('ERROR: ' + errMsg);
+        $('p-log').textContent = state.logs.slice(-20).join('\n');
+        $('p-log').scrollTop = $('p-log').scrollHeight;
+        toast(errMsg);
       }
     }
   };

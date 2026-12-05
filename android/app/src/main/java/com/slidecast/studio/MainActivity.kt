@@ -335,11 +335,11 @@ class MainActivity : AppCompatActivity() {
                         put("duration_sec", totalDur)
                         put("saved_path", galleryPath ?: outMp4.name)
                     })
-                } catch (e: Exception) {
+                } catch (t: Throwable) {
                     workDir.deleteRecursively()
                     emitJsEvent("render_complete", JSONObject().apply {
                         put("ok", false)
-                        put("error", e.message ?: "On-device render failed.")
+                        put("error", "${t.javaClass.simpleName}: ${t.message ?: "On-device render failed."}")
                     })
                 }
             }

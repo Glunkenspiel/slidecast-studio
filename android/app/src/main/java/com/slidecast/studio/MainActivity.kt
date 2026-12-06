@@ -460,9 +460,15 @@ class MainActivity : AppCompatActivity() {
                 )
                 val defaultMode = if (apiKey.isNotBlank()) "api" else "json"
                 val inputMode = prefs.getString("input_mode", defaultMode) ?: defaultMode
+                val savedEngine = prefs.getString("tts_engine", "edge") ?: "edge"
+                val savedVoice = prefs.getString("saved_voice", voiceData.getString("recommended"))
+                    ?: voiceData.getString("recommended")
                 val payload = JSONObject().apply {
                     put("voices", voiceData.getJSONArray("voices"))
                     put("recommended_voice", voiceData.getString("recommended"))
+                    put("recommended_engine", voiceData.optString("recommended_engine", "edge"))
+                    put("saved_engine", savedEngine)
+                    put("saved_voice", savedVoice)
                     put("sample_deck", PresentationPlan.SAMPLE_DECK.toJson())
                     put("api_key", apiKey)
                     put("model", prefs.getString("gemini_model", "gemini-1.5-pro"))
@@ -475,6 +481,19 @@ class MainActivity : AppCompatActivity() {
                 }
                 emitJsEvent("init", payload)
             }
+        }
+
+        @JavascriptInterface
+        fun saveVoiceSelection(engine: String, voiceId: String) {
+            val cleanEng = when (engine.trim().lowercase()) {
+                "gemini" -> "gemini"
+                "google" -> "google"
+                else -> "edge"
+            }
+            prefs.edit()
+                .putString("tts_engine", cleanEng)
+                .putString("saved_voice", voiceId)
+                .apply()
         }
 
         @JavascriptInterface
@@ -707,10 +726,17 @@ class MainActivity : AppCompatActivity() {
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
             val cleanAha = IntroSplashGenerator.normalizeAhaSfxStyle(ahaSfxStyle)
             val cleanBgmFit = BgmSmartSlicer.normalizeFitMode(bgmFitMode)
+            val cleanEng = when {
+                voiceId.startsWith("gemini:") -> "gemini"
+                voiceId.startsWith("edge:") -> "edge"
+                else -> "google"
+            }
             prefs.edit()
                 .putString("splash_style", cleanSplash)
                 .putString("aha_sfx", cleanAha)
                 .putString("bgm_fit_mode", cleanBgmFit)
+                .putString("tts_engine", cleanEng)
+                .putString("saved_voice", voiceId)
                 .apply()
 
             scope.launch {
@@ -732,10 +758,11 @@ class MainActivity : AppCompatActivity() {
                     val total = slides.size
 
                     // 1. Synthesize narration for all slides with strict voice consistency:
-                    //    If the chosen voice fails mid-deck, notify the user, switch to the fallback
-                    //    voice, and restart narration from Slide 1 so every slide uses the same voice.
+                    //    - Gemini Studio TTS uses 1 single request/slide (fits under Tier 1 10 RPM cap)
+                    //    - If Gemini hits quota/rate limits, falls back cleanly to free Edge Neural HD first,
+                    //      then Android Google Neural if offline.
                     var activeVoiceId = voiceId
-                    var fallbackApplied = false
+                    val triedFallbacks = mutableSetOf<String>()
                     val slideAudioClips = mutableListOf<SynthesizedAudio>()
 
                     while (true) {
@@ -743,9 +770,9 @@ class MainActivity : AppCompatActivity() {
                         val useEdgeTts = activeVoiceId.startsWith("edge:")
                         val useGeminiTts = activeVoiceId.startsWith("gemini:")
                         val ttsStageLabel = when {
-                            useEdgeTts -> "Edge Neural TTS (Free)"
-                            useGeminiTts -> "Gemini Studio TTS"
-                            else -> "Google Neural TTS"
+                            useEdgeTts -> "Edge Neural TTS (Free HD)"
+                            useGeminiTts -> "Gemini Studio TTS (1-Call/Slide)"
+                            else -> "Google / Android Neural TTS"
                         }
                         progress(5, ttsStageLabel, "Synthesizing narration for $total slides...")
 
@@ -756,19 +783,25 @@ class MainActivity : AppCompatActivity() {
                             val wavFile = File(workDir, "slide_${idx + 1}.wav")
                             val curPct = 5 + (idx * 34 / total)
                             val attempt = runCatching {
-                                AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
-                                    when {
-                                        useEdgeTts -> {
-                                            EdgeTtsClient.synthesizeSpeech(activeVoiceId, segText, segWav)
+                                if (useGeminiTts) {
+                                    require(apiKey.isNotBlank()) { "Gemini API Key is not set." }
+                                    AndroidTtsEngine.synthesizeSinglePassWithPauseDetection(
+                                        slide.narrationScript,
+                                        wavFile
+                                    ) { combinedText, targetWav ->
+                                        GeminiClient.synthesizeSpeech(apiKey, activeVoiceId, combinedText, targetWav) { waitMsg ->
+                                            progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
                                         }
-                                        useGeminiTts -> {
-                                            require(apiKey.isNotBlank()) { "Gemini API Key is not set." }
-                                            GeminiClient.synthesizeSpeech(apiKey, activeVoiceId, segText, segWav) { waitMsg ->
-                                                progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                                    }
+                                } else {
+                                    AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
+                                        when {
+                                            useEdgeTts -> {
+                                                EdgeTtsClient.synthesizeSpeech(activeVoiceId, segText, segWav)
                                             }
-                                        }
-                                        else -> {
-                                            ttsEngine.synthesizeSlide(segText, activeVoiceId, segWav)
+                                            else -> {
+                                                ttsEngine.synthesizeSlide(segText, activeVoiceId, segWav)
+                                            }
                                         }
                                     }
                                 }
@@ -788,14 +821,29 @@ class MainActivity : AppCompatActivity() {
                             break // All slides succeeded with the exact same voice!
                         }
 
-                        if (!fallbackApplied && activeVoiceId != "default") {
-                            fallbackApplied = true
-                            val notice = "Voice failed on Slide $failedSlideNum ($failureReason). Switching to Google Neural fallback and restarting from Slide 1 so all slides match."
+                        val nextFallback = when {
+                            activeVoiceId.startsWith("gemini:") && !triedFallbacks.contains("edge") -> {
+                                triedFallbacks.add("edge")
+                                "edge:en-US-ChristopherNeural"
+                            }
+                            activeVoiceId != "default" && !triedFallbacks.contains("default") -> {
+                                triedFallbacks.add("default")
+                                "default"
+                            }
+                            else -> null
+                        }
+                        if (nextFallback != null) {
+                            val targetLabel = if (nextFallback.startsWith("edge:")) {
+                                "Edge Neural HD (Free Unlimited)"
+                            } else {
+                                "Google / Android Neural"
+                            }
+                            val notice = "Voice failed on Slide $failedSlideNum ($failureReason). Switching to $targetLabel fallback and restarting from Slide 1 so all slides match."
                             progress(5, "Voice Fallback (Restarting)", notice)
                             emitJsEvent("voice_fallback", JSONObject().apply {
                                 put("message", notice)
                             })
-                            activeVoiceId = "default"
+                            activeVoiceId = nextFallback
                         } else {
                             throw RuntimeException("Narration failed on Slide $failedSlideNum: $failureReason")
                         }

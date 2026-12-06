@@ -149,6 +149,91 @@ class AndroidTtsEngine(context: Context) {
             }
         }
 
+        /**
+         * Synthesizes the entire slide in ONE single TTS request (used for strict-RPM engines like
+         * Gemini Studio TTS Tier 1) and locates the best natural pause valley near the <break> ratio
+         * so the Flip animation & Aha sound cue stay tightly synced with only half the API calls.
+         */
+        suspend fun synthesizeSinglePassWithPauseDetection(
+            rawText: String,
+            outWav: File,
+            synthesizeWhole: suspend (combinedText: String, wavFile: File) -> SynthesizedAudio
+        ): SynthesizedAudio {
+            val segments = splitSsmlBeats(rawText)
+            if (segments.size <= 1) {
+                return synthesizeWhole(segments.firstOrNull()?.first ?: stripSsmlTags(rawText), outWav)
+            }
+            val firstChars = segments[0].first.length.toDouble()
+            val totalChars = segments.sumOf { it.first.length }.toDouble().coerceAtLeast(1.0)
+            val expectedRatio = (firstChars / totalChars).coerceIn(0.22, 0.78)
+            val promptText = segments.joinToString(" ... ") { it.first }
+            val res = synthesizeWhole(promptText, outWav)
+            val pauseWindow = locateQuietPauseNearRatio(
+                pcm = res.pcmBytes,
+                sampleRate = res.sampleRate,
+                channels = res.channels,
+                expectedRatio = expectedRatio,
+                durationSec = res.durationSec
+            )
+            return res.copy(
+                cues = buildProportionalCues(stripSsmlTags(rawText), res.durationSec),
+                breakOffsetsSec = listOf(pauseWindow)
+            )
+        }
+
+        fun locateQuietPauseNearRatio(
+            pcm: ByteArray,
+            sampleRate: Int,
+            channels: Int,
+            expectedRatio: Double,
+            durationSec: Double
+        ): Pair<Double, Double> {
+            val safeRate = maxOf(8000, sampleRate)
+            val safeCh = maxOf(1, channels)
+            val frameBytes = safeCh * 2
+            val totalFrames = pcm.size / frameBytes
+            val fallbackStart = (durationSec * expectedRatio).coerceIn(0.4, maxOf(0.5, durationSec - 0.5))
+            if (totalFrames < safeRate / 2) return fallbackStart to (fallbackStart + 0.6)
+
+            val winFrames = maxOf(1, (safeRate * 0.05).toInt())
+            val numBins = totalFrames / winFrames
+            if (numBins < 6) return fallbackStart to (fallbackStart + 0.6)
+
+            val bb = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+            val rms = DoubleArray(numBins)
+            for (b in 0 until numBins) {
+                var acc = 0.0
+                val f0 = b * winFrames
+                for (f in 0 until winFrames) {
+                    val byteOff = (f0 + f) * frameBytes
+                    val s = bb.getShort(byteOff).toDouble() / 32768.0
+                    acc += s * s
+                }
+                rms[b] = kotlin.math.sqrt(acc / winFrames)
+            }
+
+            val sorted = rms.sortedArray()
+            val medianSpeech = sorted[(sorted.size * 0.65).toInt().coerceIn(0, sorted.size - 1)].coerceAtLeast(0.005)
+            val targetBin = (expectedRatio * numBins).toInt().coerceIn(2, numBins - 3)
+            val searchRadius = maxOf(4, (1.8 / 0.05).toInt())
+            val lo = (targetBin - searchRadius).coerceIn(1, numBins - 2)
+            val hi = (targetBin + searchRadius).coerceIn(lo, numBins - 2)
+
+            var bestBin = targetBin
+            var bestScore = Double.POSITIVE_INFINITY
+            for (b in lo..hi) {
+                val valley = (rms[b - 1] + rms[b] + rms[b + 1]) / (3.0 * medianSpeech)
+                val distPen = kotlin.math.abs(b - targetBin).toDouble() / searchRadius * 0.35
+                val score = valley + distPen
+                if (score < bestScore) {
+                    bestScore = score
+                    bestBin = b
+                }
+            }
+            val startSec = (bestBin * 0.05).coerceIn(0.4, maxOf(0.5, durationSec - 0.4))
+            return startSec to (startSec + 0.8)
+        }
+
         private fun resamplePcm(pcm: ByteArray, srcRate: Int, srcCh: Int, dstRate: Int, dstCh: Int): ByteArray {
             val sRate = if (srcRate > 0) srcRate else 24000
             val sCh = if (srcCh >= 2) 2 else 1
@@ -343,6 +428,7 @@ class AndroidTtsEngine(context: Context) {
         for ((id, label) in EdgeTtsClient.EDGE_VOICES) {
             arr.put(JSONObject().apply {
                 put("id", id)
+                put("engine", "edge")
                 put("label", "★ $label")
             })
         }
@@ -351,7 +437,8 @@ class AndroidTtsEngine(context: Context) {
         for ((id, label) in GEMINI_VOICES) {
             arr.put(JSONObject().apply {
                 put("id", id)
-                put("label", if (hasApiKey) "✦ $label" else "✦ $label [Requires API Key]")
+                put("engine", "gemini")
+                put("label", if (hasApiKey) "✦ $label" else "✦ $label [Needs API Key]")
             })
         }
 
@@ -364,6 +451,7 @@ class AndroidTtsEngine(context: Context) {
             for ((idx, v) in ranked.withIndex()) {
                 arr.put(JSONObject().apply {
                     put("id", v.name)
+                    put("engine", "google")
                     put("label", friendlyVoiceLabel(v, idx))
                 })
             }
@@ -371,14 +459,16 @@ class AndroidTtsEngine(context: Context) {
 
         arr.put(JSONObject().apply {
             put("id", "default")
+            put("engine", "google")
             put("label", "System Default Voice")
         })
 
-        // Default to free Edge Neural Christopher (auto-falls back to free Google Neural if offline)
+        // Default to free Edge Neural Christopher (zero rate limit, unlimited HD)
         val recommended = "edge:en-US-ChristopherNeural"
         return JSONObject().apply {
             put("voices", arr)
             put("recommended", recommended)
+            put("recommended_engine", "edge")
         }
     }
 

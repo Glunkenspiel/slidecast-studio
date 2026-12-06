@@ -132,4 +132,21 @@ class EdgeTtsTokenTest {
         val stitched = BgmSmartSlicer.stitchSlicedStereo44k(dummyPcms, condSlices, 45.0, 44100)
         assertEquals(45 * 44100 * 4, stitched.size)
     }
+
+    @Test
+    fun locateQuietPauseNearRatioFindsBreathGap() {
+        val sr = 24000
+        val dur = 6.0
+        val total = (dur * sr).toInt()
+        val pcm = ByteArray(total * 2)
+        val bb = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until total) {
+            val t = i.toDouble() / sr
+            val amp = if (t in 2.7..3.6) 40 else 12000
+            val s = (kotlin.math.sin(2.0 * Math.PI * 220.0 * t) * amp).toInt().toShort()
+            bb.putShort(i * 2, s)
+        }
+        val pause = AndroidTtsEngine.locateQuietPauseNearRatio(pcm, sr, 1, 0.48, dur)
+        assert(pause.first in 2.5..3.7) { "Expected pause inside breath gap, got ${pause.first}" }
+    }
 }

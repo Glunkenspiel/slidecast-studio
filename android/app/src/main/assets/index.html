@@ -155,7 +155,17 @@
         <h2 id="r-title">Ready to Render On Device</h2>
         <p class="sub" id="r-summary">Gemini Studio / Google HD WaveNet TTS + Native 1080p Slides + Hardware MediaCodec H.264/AAC.</p>
         <div class="field">
-          <label>Narrator Voice (Free Edge Neural, Gemini Studio AI, or Google HD)</label>
+          <label for="engine-sel">TTS Engine</label>
+          <select id="engine-sel">
+            <option value="edge">Edge Neural HD (Free · Unlimited · Recommended)</option>
+            <option value="gemini">Gemini Studio AI (Uses API Key · 1 Call/Slide)</option>
+            <option value="google">Google / Android Neural (On-Device)</option>
+          </select>
+          <div class="muted" id="engine-note" style="font-size:12px;margin-top:5px;"></div>
+        </div>
+
+        <div class="field">
+          <label for="voice-sel">TTS Voice</label>
           <div class="row" style="align-items:center;">
             <select id="voice-sel" style="flex:2.2;"></select>
             <button type="button" class="btn btn-s btn-sm" id="btn-audition" style="flex:0.8;padding:10px 8px;">Audition</button>
@@ -288,7 +298,7 @@
 <script>
 (() => {
   const LAYOUTS = ['title','before-after-flip','threshold-radar','conductor-network','value-inversion','action-roadmap'];
-  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', ahaSfx: 'chime', bgmFitMode: 'smart', hasBgm: false, logs: [] };
+  const state = { plan: null, sample: null, theme: 'obsidian', engine: 'edge', voice: 'edge:en-US-ChristopherNeural', allVoices: [], splash: 'edison', ahaSfx: 'chime', bgmFitMode: 'smart', hasBgm: false, logs: [] };
   const $ = (id) => document.getElementById(id);
   const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
   const spokenWords = (s) => {
@@ -694,12 +704,47 @@
     splashAnimId = requestAnimationFrame(frame);
   }
 
-  function populateVoices(voices, recommended) {
-    $('voice-sel').innerHTML = (voices || []).map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('');
-    if (recommended) {
-      $('voice-sel').value = recommended;
-      state.voice = recommended;
+  function inferVoiceEngine(id) {
+    if (!id) return 'edge';
+    if (String(id).startsWith('gemini:')) return 'gemini';
+    if (String(id).startsWith('edge:')) return 'edge';
+    return 'google';
+  }
+
+  function updateEngineNote(eng) {
+    const el = $('engine-note');
+    if (!el) return;
+    if (eng === 'gemini') {
+      el.textContent = 'Single-request/slide optimization active (~6 calls/deck, fits Tier 1 10 RPM cap). Auto-falls back to Edge Neural if daily RPD hits.';
+    } else if (eng === 'google') {
+      el.textContent = 'Uses device Android / Google WaveNet synthesis (works offline).';
+    } else {
+      el.textContent = 'Free Microsoft Edge Neural HD voices — zero API key or rate limits.';
     }
+  }
+
+  function renderVoicesForEngine(engine, preferredVoiceId) {
+    const cleanEng = (engine === 'gemini' || engine === 'google') ? engine : 'edge';
+    state.engine = cleanEng;
+    if ($('engine-sel')) $('engine-sel').value = cleanEng;
+    updateEngineNote(cleanEng);
+
+    const matching = (state.allVoices || []).filter(v => (v.engine || inferVoiceEngine(v.id)) === cleanEng);
+    const list = matching.length ? matching : (state.allVoices || []);
+    $('voice-sel').innerHTML = list.map(v => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join('');
+
+    const target = preferredVoiceId && list.some(v => v.id === preferredVoiceId)
+      ? preferredVoiceId
+      : (list[0] ? list[0].id : 'default');
+    $('voice-sel').value = target;
+    state.voice = target;
+  }
+
+  function populateVoices(voices, recommended, savedEngine, savedVoice) {
+    state.allVoices = voices || [];
+    const chosenVoice = savedVoice || state.voice || recommended;
+    const chosenEngine = savedEngine || inferVoiceEngine(chosenVoice) || 'edge';
+    renderVoicesForEngine(chosenEngine, chosenVoice);
   }
 
   function setStage(n) {
@@ -721,7 +766,7 @@
       state.sample = d.sample_deck;
       $('set-key').value = d.api_key || '';
       $('set-model').value = d.model || 'gemini-3.5-flash';
-      populateVoices(d.voices, d.recommended_voice);
+      populateVoices(d.voices, d.recommended_voice, d.saved_engine, d.saved_voice);
       syncSplashSelects(d.splash_style || 'edison', false);
       state.ahaSfx = d.aha_sfx || 'chime';
       if ($('aha-sel')) $('aha-sel').value = state.ahaSfx;
@@ -731,7 +776,7 @@
       applyInputMode(d.input_mode || 'api');
       if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
     } else if (ev.type === 'voices_updated') {
-      populateVoices(d.voices, d.recommended);
+      populateVoices(d.voices, d.recommended, state.engine, state.voice);
     } else if (ev.type === 'audition_result') {
       $('btn-audition').disabled = false; $('btn-audition').textContent = 'Audition';
       if (d.ok) {
@@ -1068,6 +1113,23 @@
   };
   $('btn-to-render').onclick = () => setStage(3);
   $('btn-back-edit').onclick = () => setStage(2);
+  if ($('engine-sel')) {
+    $('engine-sel').onchange = (e) => {
+      const nextEng = e.target.value || 'edge';
+      renderVoicesForEngine(nextEng, null);
+      if (AndroidStudio.saveVoiceSelection) {
+        AndroidStudio.saveVoiceSelection(state.engine, $('voice-sel').value || state.voice);
+      }
+    };
+  }
+  if ($('voice-sel')) {
+    $('voice-sel').onchange = (e) => {
+      state.voice = e.target.value || 'edge:en-US-ChristopherNeural';
+      if (AndroidStudio.saveVoiceSelection) {
+        AndroidStudio.saveVoiceSelection(state.engine, state.voice);
+      }
+    };
+  }
   $('btn-audition').onclick = () => {
     $('btn-audition').disabled = true; $('btn-audition').textContent = '...';
     AndroidStudio.auditionVoice($('voice-sel').value || 'default');

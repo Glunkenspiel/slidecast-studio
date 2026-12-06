@@ -269,6 +269,31 @@ Keep slide_number = ${slide.slideNumber}.
         throw (lastException ?: RuntimeException("Gemini API call failed."))
     }
 
+    private val ttsRequestTimestamps = ArrayDeque<Long>()
+
+    private suspend fun paceForTier1Rpm(onStatus: ((String) -> Unit)?) {
+        val waitMs = synchronized(ttsRequestTimestamps) {
+            val now = System.currentTimeMillis()
+            while (ttsRequestTimestamps.isNotEmpty() && now - ttsRequestTimestamps.first() > 62_000L) {
+                ttsRequestTimestamps.removeFirst()
+            }
+            if (ttsRequestTimestamps.size >= 8) {
+                val oldest = ttsRequestTimestamps.first()
+                (62_500L - (now - oldest)).coerceIn(0L, 62_500L)
+            } else {
+                0L
+            }
+        }
+        if (waitMs > 500L) {
+            val sec = ((waitMs + 999L) / 1000L)
+            onStatus?.invoke("Pacing Gemini TTS (~${sec}s) to stay within Tier 1 10 RPM preview quota...")
+            kotlinx.coroutines.delay(waitMs)
+        }
+        synchronized(ttsRequestTimestamps) {
+            ttsRequestTimestamps.addLast(System.currentTimeMillis())
+        }
+    }
+
     suspend fun synthesizeSpeech(
         apiKey: String,
         voiceName: String,
@@ -276,7 +301,7 @@ Keep slide_number = ${slide.slideNumber}.
         outWav: java.io.File,
         onStatus: ((String) -> Unit)? = null
     ): SynthesizedAudio = withContext(Dispatchers.IO) {
-        require(apiKey.isNotBlank()) { "Gemini Studio voices require a Gemini API Key in API Settings (or select a Google HD WaveNet voice below)." }
+        require(apiKey.isNotBlank()) { "Gemini Studio voices require a Gemini API Key in API Settings (or select Edge Neural HD)." }
 
         val cleanText = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "Thank you for watching." }
         val model = "gemini-2.5-flash-preview-tts"
@@ -286,7 +311,7 @@ Keep slide_number = ${slide.slideNumber}.
         // Explicit TTS transcript framing prevents HTTP 400 "Model tried to generate text"
         // when the slide script contains imperative verbs, greetings ("sup"), or questions.
         val promptTemplates = listOf(
-            "Say the following: $cleanText",
+            "Read the following script aloud verbatim as a calm documentary narrator, pausing naturally at ellipses (...): $cleanText",
             "Read the following transcript aloud verbatim without answering or adding any extra words:\n```$cleanText```\nNow generate the audio for this transcript.",
             "Audio transcript to read aloud verbatim: \"$cleanText\""
         )
@@ -296,7 +321,8 @@ Keep slide_number = ${slide.slideNumber}.
         var rawAudioBytes: ByteArray? = null
         var mimeType = "audio/L16;rate=24000"
 
-        for (attempt in 1..6) {
+        for (attempt in 1..4) {
+            paceForTier1Rpm(onStatus)
             val promptText = promptTemplates[minOf(templateIdx, promptTemplates.lastIndex)]
             val body = JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().apply {
@@ -338,20 +364,27 @@ Keep slide_number = ${slide.slideNumber}.
                         templateIdx++
                         continue
                     }
-                    if (code == 429 && attempt < 6) {
-                        val hintedSec = Regex("retry in ([0-9.]+)s", RegexOption.IGNORE_CASE)
-                            .find(errMsg)
-                            ?.groupValues
-                            ?.getOrNull(1)
-                            ?.toDoubleOrNull()
-                            ?.toLong()
-                        val waitSec = (hintedSec?.plus(2L) ?: (12L * attempt)).coerceIn(6L, 65L)
-                        onStatus?.invoke("Gemini TTS rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/6)...")
-                        kotlinx.coroutines.delay(waitSec * 1_000L)
-                        continue
+                    if (code == 429) {
+                        val isDailyCap = responseText.contains("PerDay", ignoreCase = true) ||
+                            errMsg.contains("daily", ignoreCase = true) ||
+                            errMsg.contains("limit: 0", ignoreCase = true)
+                        if (isDailyCap) {
+                            throw RuntimeException("Gemini TTS daily quota (RPD) reached: $errMsg")
+                        }
+                        if (attempt < 4) {
+                            val hintedMsgSec = Regex("retry in ([0-9.]+)s", RegexOption.IGNORE_CASE)
+                                .find(errMsg)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                            val hintedJsonSec = Regex("\"retryDelay\"\\s*:\\s*\"([0-9.]+)s\"", RegexOption.IGNORE_CASE)
+                                .find(responseText)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                            val bestHint = listOfNotNull(hintedMsgSec, hintedJsonSec).maxOrNull()?.toLong()
+                            val waitSec = (bestHint?.plus(2L) ?: (22L * attempt)).coerceIn(8L, 65L)
+                            onStatus?.invoke("Gemini TTS rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/4)...")
+                            kotlinx.coroutines.delay(waitSec * 1_000L)
+                            continue
+                        }
                     }
-                    if (code >= 500 && attempt < 6) {
-                        val waitSec = (3L * attempt).coerceAtMost(15L)
+                    if (code >= 500 && attempt < 4) {
+                        val waitSec = (3L * attempt).coerceAtMost(12L)
                         onStatus?.invoke("Gemini TTS server busy (HTTP $code) — retrying in ${waitSec}s...")
                         kotlinx.coroutines.delay(waitSec * 1_000L)
                         continue

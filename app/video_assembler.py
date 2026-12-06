@@ -204,18 +204,25 @@ async def assemble_video(
         zoom_in = (s_idx % 2 == 0)
         lin_prog = f"min(1,(({s_t0:.4f}+on/30.0)/{max(0.5, s_tot):.4f}))"
         ease_prog = f"(0.5-0.5*cos(PI*{lin_prog}))"
-        z_expr = f"1.0+0.11*{ease_prog}" if zoom_in else f"1.11-0.11*{ease_prog}"
-        pan_x_dir = -64 if zoom_in else 64
-        pan_y_dir = 24 if zoom_in else -24
+        # Baseline z>=1.02 ensures ample headroom for buttery subpixel panning from frame 0
+        z_expr = f"1.02+0.058*{ease_prog}" if zoom_in else f"1.078-0.058*{ease_prog}"
+        pan_x_dir = -38 if zoom_in else 38
+        pan_y_dir = 14 if zoom_in else -14
         x_expr = f"iw/2-(iw/zoom/2)+{pan_x_dir}*({ease_prog}-0.5)"
         y_expr = f"ih/2-(ih/zoom/2)+{pan_y_dir}*({ease_prog}-0.5)"
 
         video_inputs.extend(["-i", str(png_path.resolve())])
         entry_filter = f",fade=t=in:st=0:d={entry_fade:.4f}" if (c_idx == 0 and entry_fade > 0.0) else ""
         video_filters.append(
-            f"[{c_idx}:v]scale=2240:1260:flags=lanczos,"
-            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s=1920x1080:fps=30,"
-            f"setsar=1,format=yuv420p{entry_filter}[v{c_idx}]"
+            f"[{c_idx}:v]split=3[raw_h{c_idx}][raw_b{c_idx}][raw_f{c_idx}];"
+            f"[raw_h{c_idx}]crop=1920:266:0:0,loop=loop={frames - 1}:size=1:start=0,"
+            f"setpts=N/(30*TB),fps=30,setsar=1,format=yuv420p[vh{c_idx}];"
+            f"[raw_b{c_idx}]crop=1920:720:0:266,scale=2240:840:flags=lanczos,"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s=1920x720:fps=30,"
+            f"setpts=N/(30*TB),setsar=1,format=yuv420p[vb{c_idx}];"
+            f"[raw_f{c_idx}]crop=1920:94:0:986,loop=loop={frames - 1}:size=1:start=0,"
+            f"setpts=N/(30*TB),fps=30,setsar=1,format=yuv420p[vf{c_idx}];"
+            f"[vh{c_idx}][vb{c_idx}][vf{c_idx}]vstack=inputs=3:shortest=1,format=yuv420p{entry_filter}[v{c_idx}]"
         )
 
     if len(visual_clips) == 1:

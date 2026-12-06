@@ -165,34 +165,37 @@ object NativeSlideRenderer {
         val uEase = if (beatState.isAnimatedFrame) {
             0.5f - 0.5f * cos(PI.toFloat() * beatState.slideProgress.coerceIn(0f, 1f))
         } else 0f
-        val camPanX = if (beatState.isAnimatedFrame) ((if (beatState.kenBurnsZoomIn) -64f else 64f) * (uEase - 0.5f)) else 0f
-        val camPanY = if (beatState.isAnimatedFrame) ((if (beatState.kenBurnsZoomIn) 24f else -24f) * (uEase - 0.5f)) else 0f
+        // Stage-calibrated Ken Burns pan/zoom: smooth push/pull & drift confined cleanly within stage margins
+        val camPanX = if (beatState.isAnimatedFrame) ((if (beatState.kenBurnsZoomIn) -36f else 36f) * (uEase - 0.5f)) else 0f
+        val camPanY = if (beatState.isAnimatedFrame) ((if (beatState.kenBurnsZoomIn) 14f else -14f) * (uEase - 0.5f)) else 0f
         val kbScale = if (beatState.isAnimatedFrame) {
-            if (beatState.kenBurnsZoomIn) (1.0f + 0.115f * uEase) else (1.115f - 0.115f * uEase)
+            if (beatState.kenBurnsZoomIn) (1.0f + 0.058f * uEase) else (1.058f - 0.058f * uEase)
         } else 1.0f
 
         val driftX = sin(tAmb * 0.48f) * 85f + camPanX * 0.45f
         val driftY = cos(tAmb * 0.37f) * 52f + camPanY * 0.45f
         val ambientBoost = 1f + 0.45f * beatState.settleGlow
         fill.shader = RadialGradient(
-            1650f + driftX, 110f + driftY, 960f,
+            1650f + driftX, 110f + driftY, 980f,
             withAlpha(p.accentSoft, minOf(1.6f, ambientBoost)), Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
 
         fill.shader = RadialGradient(
-            260f - driftX * 0.7f, 970f - driftY * 0.7f, 820f,
+            260f - driftX * 0.7f, 970f - driftY * 0.7f, 840f,
             p.accentAltSoft, Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
         fill.shader = null
 
         if (beatState.isAnimatedFrame) {
-            drawParallaxBackdropGrid(canvas, p, fill, stroke, camPanX * 0.42f, camPanY * 0.42f, tAmb)
+            drawParallaxBackdropGrid(canvas, p, fill, stroke, camPanX * 0.45f, camPanY * 0.45f, tAmb)
             drawAnamorphicLightSweep(canvas, p, fill, tAmb, beatState.flipProgress)
             drawAmbientMotes(canvas, p, fill, tAmb, camPanX * 0.65f, camPanY * 0.65f)
-            drawEpiphanyHaloBurst(canvas, slide, p, fill, stroke, beatState)
         }
+
+        // Subtle broadcast cinema vignette & outer hairline studio bezel (always stationary)
+        drawCinemaFramePolish(canvas, p, fill, stroke)
 
         val labels = slide.screenVisualElements
             .map { conciseCopy(it, 6) }
@@ -200,15 +203,31 @@ object NativeSlideRenderer {
             .take(3)
             .ifEmpty { listOf("Old Habit", "Hidden Friction", "New Leverage") }
 
-        // 2 & 3. True Ken Burns Documentary Camera Motion (11.5% push-in / pull-out + smooth pan)
-        canvas.save()
-        if (beatState.isAnimatedFrame) {
-            canvas.translate(camPanX, camPanY)
-            canvas.scale(kbScale, kbScale, WIDTH * 0.5f, HEIGHT * 0.48f)
+        val isTitle = slide.layoutType == "title"
+        // 2. Header stays 100% stationary above the moving body stage
+        if (!isTitle) {
+            drawHeader(canvas, slide, p, fill, stroke, beatState)
+        } else {
+            val eyePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = sansBold
+                textSize = 22f
+                letterSpacing = 0.18f
+                color = withAlpha(p.accent, beatState.setupAlpha)
+            }
+            canvas.drawText(slide.title.uppercase(), 108f, 198f, eyePaint)
+            fill.color = withAlpha(p.accent, 0.72f * beatState.setupAlpha)
+            canvas.drawRoundRect(RectF(108f, 212f, 204f, 216f), 2f, 2f, fill)
         }
 
-        if (slide.layoutType != "title") {
-            drawHeader(canvas, slide, p, fill, beatState)
+        // 3. Ken Burns Camera Motion applied strictly to Stage Body Components (clipped cleanly below header)
+        val stageClipTop = if (isTitle) 222f else 266f
+        val stagePivotY = if (isTitle) 570f else 590f
+        canvas.save()
+        canvas.clipRect(0f, stageClipTop, WIDTH.toFloat(), 990f)
+        if (beatState.isAnimatedFrame) {
+            canvas.translate(camPanX, camPanY)
+            canvas.scale(kbScale, kbScale, WIDTH * 0.5f, stagePivotY)
+            drawEpiphanyHaloBurst(canvas, slide, p, fill, stroke, beatState)
         }
 
         when (slide.layoutType) {
@@ -233,6 +252,35 @@ object NativeSlideRenderer {
             canvas.drawCircle(108f + fillW, 1006f, 4.5f, fill)
         }
         drawFooter(canvas, slide.slideNumber, totalSlides, deckTitle, p, fill)
+    }
+
+    private fun drawCinemaFramePolish(
+        canvas: Canvas,
+        p: Palette,
+        fill: Paint,
+        stroke: Paint
+    ) {
+        // Soft edge vignette for broadcast depth
+        fill.shader = RadialGradient(
+            WIDTH * 0.5f, HEIGHT * 0.5f, WIDTH * 0.66f,
+            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(64, 4, 6, 12)),
+            floatArrayOf(0f, 0.70f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
+        fill.shader = null
+
+        // Subtle inner bezel frame + tiny corner crosshair ticks
+        stroke.strokeWidth = 1.2f
+        stroke.color = withAlpha(p.border, 0.52f)
+        canvas.drawRoundRect(RectF(42f, 34f, WIDTH - 42f, HEIGHT - 28f), 18f, 18f, stroke)
+
+        stroke.strokeWidth = 2.0f
+        stroke.color = withAlpha(p.accent, 0.42f)
+        canvas.drawLine(42f, 64f, 42f, 34f, stroke)
+        canvas.drawLine(42f, 34f, 72f, 34f, stroke)
+        canvas.drawLine(WIDTH - 72f, 34f, WIDTH - 42f, 34f, stroke)
+        canvas.drawLine(WIDTH - 42f, 34f, WIDTH - 42f, 64f, stroke)
     }
 
     private fun drawParallaxBackdropGrid(
@@ -386,6 +434,7 @@ object NativeSlideRenderer {
         slide: EpiphanySlide,
         p: Palette,
         fill: Paint,
+        stroke: Paint,
         beat: SlideBeatState
     ) {
         val a = beat.setupAlpha
@@ -400,27 +449,49 @@ object NativeSlideRenderer {
         val tagRect = RectF(108f, 68f, 108f + tagW, 106f)
         fill.color = withAlpha(p.accentSoft, a)
         canvas.drawRoundRect(tagRect, 8f, 8f, fill)
+        stroke.strokeWidth = 1.4f
+        stroke.color = withAlpha(p.accent, 0.35f * a)
+        canvas.drawRoundRect(tagRect, 8f, 8f, stroke)
         canvas.drawText(tagText, 124f, 93f, tagPaint)
+
+        // Subtle separator dot + breadcrumb
+        fill.color = withAlpha(p.accent, 0.55f * a)
+        canvas.drawCircle(108f + tagW + 14f, 87f, 3.2f, fill)
 
         val crumbPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = sansMedium
             textSize = 22f
             color = withAlpha(p.muted, a)
         }
-        val crumb = TextUtils.ellipsize(slide.title, crumbPaint, 1200f, TextUtils.TruncateAt.END).toString()
-        canvas.drawText(crumb, 108f + tagW + 20f, 94f, crumbPaint)
+        val crumb = TextUtils.ellipsize(slide.title, crumbPaint, 1180f, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(crumb, 108f + tagW + 30f, 94f, crumbPaint)
 
         val headline = conciseCopy(slide.screenHeadline.ifBlank { slide.title }, 10)
-        var headSize = 68f
-        var layout = buildTextLayout(headline, sansBold, headSize, withAlpha(p.text, a), 1704, maxLines = 2, lineMult = 1.06f)
+        var headSize = 66f
+        var layout = buildTextLayout(headline, sansBold, headSize, withAlpha(p.text, a), 1704, maxLines = 2, lineMult = 1.05f)
         if (layout.lineCount > 2 || headline.length > 48) {
-            headSize = 56f
-            layout = buildTextLayout(headline, sansBold, headSize, withAlpha(p.text, a), 1704, maxLines = 2, lineMult = 1.06f)
+            headSize = 54f
+            layout = buildTextLayout(headline, sansBold, headSize, withAlpha(p.text, a), 1704, maxLines = 2, lineMult = 1.05f)
         }
         canvas.save()
-        canvas.translate(108f, 122f)
+        canvas.translate(108f, 120f)
         layout.draw(canvas)
         canvas.restore()
+
+        // Stationary luminous header divider bar with smooth accent progress shimmer
+        val divY = 260f
+        fill.color = withAlpha(p.border, 0.72f * a)
+        canvas.drawRoundRect(RectF(108f, divY, 1812f, divY + 2f), 1f, 1f, fill)
+
+        val leadEnd = 108f + (260f + 1444f * beat.slideProgress.coerceIn(0f, 1f))
+        fill.shader = LinearGradient(
+            108f, divY, leadEnd, divY,
+            intArrayOf(withAlpha(p.accent, 0.25f * a), withAlpha(p.accent, 0.92f * a), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.85f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(RectF(108f, divY - 0.5f, leadEnd, divY + 2.5f), 2f, 2f, fill)
+        fill.shader = null
     }
 
     private fun drawTitleLayout(
@@ -432,18 +503,10 @@ object NativeSlideRenderer {
         stroke: Paint,
         beat: SlideBeatState
     ) {
-        val eyePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 22f
-            letterSpacing = 0.18f
-            color = withAlpha(p.accent, beat.setupAlpha)
-        }
-        canvas.drawText(slide.title.uppercase(), 108f, 200f, eyePaint)
-
         val heroText = conciseCopy(slide.screenHeadline.ifBlank { slide.title }, 10)
         val heroSize = if (heroText.length > 46) 78f else 92f
         val heroLayout = buildTextLayout(heroText, sansBold, heroSize, withAlpha(p.text, beat.setupAlpha), 1620, maxLines = 3, lineMult = 1.05f)
-        val heroY = 234f
+        val heroY = 246f
         canvas.save()
         canvas.translate(108f, heroY)
         heroLayout.draw(canvas)
@@ -1115,8 +1178,31 @@ object NativeSlideRenderer {
         fill: Paint,
         stroke: Paint
     ) {
+        val cardAlpha = Color.alpha(bgColor) / 255f
+        if (cardAlpha > 0.08f) {
+            fill.color = Color.argb((42 * cardAlpha).roundToInt(), 2, 4, 10)
+            canvas.drawRoundRect(
+                RectF(rect.left + 2f, rect.top + 8f, rect.right + 2f, rect.bottom + 12f),
+                radius, radius, fill
+            )
+        }
         fill.color = bgColor
         canvas.drawRoundRect(rect, radius, radius, fill)
+
+        // Subtle glassmorphism top-edge specular gleam
+        if (cardAlpha > 0.15f && rect.width() > radius * 3f) {
+            val inset = minOf(radius, rect.width() * 0.25f)
+            stroke.strokeWidth = 1.4f
+            stroke.shader = LinearGradient(
+                rect.left + inset, rect.top + 1.5f, rect.right - inset, rect.top + 1.5f,
+                intArrayOf(Color.TRANSPARENT, Color.argb((46 * cardAlpha).roundToInt(), 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawLine(rect.left + inset, rect.top + 1.5f, rect.right - inset, rect.top + 1.5f, stroke)
+            stroke.shader = null
+        }
+
         stroke.color = borderColor
         stroke.strokeWidth = borderWidth
         canvas.drawRoundRect(rect, radius, radius, stroke)

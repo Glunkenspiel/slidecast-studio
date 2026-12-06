@@ -101,7 +101,6 @@ def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
         )
         return f"""
         <div class="layout-title">
-            <div class="eyebrow beat-setup">{_esc(slide.title.upper())}</div>
             <h1 class="hero-title beat-setup">{_esc(_concise(slide.screen_headline, 10))}</h1>
             <p class="hero-subtitle beat-flip">{_esc(_concise(slide.visual_reframe, 18))}</p>
             <div class="title-chips">{chips}</div>
@@ -280,15 +279,22 @@ def render_slide_html(
     safe_beat = beat if beat in ("setup", "tension", "flip") else "flip"
 
     header_html = (
-        ""
+        f"""
+        <header class="slide-header title-top-header">
+            <div class="eyebrow beat-setup">{_esc(slide.title.upper())}</div>
+            <div class="title-eyebrow-rule beat-setup"></div>
+        </header>
+        """
         if is_title
         else f"""
         <header class="slide-header">
             <div class="header-meta">
                 <span class="slide-tag">{_esc(slide.layout_type.replace('-', ' ').upper())}</span>
+                <span class="meta-dot"></span>
                 <span class="deck-crumb">{_esc(slide.title)}</span>
             </div>
             <h1 class="slide-title">{_esc(slide.screen_headline)}</h1>
+            <div class="header-divider"></div>
         </header>
         """
     )
@@ -316,23 +322,55 @@ def render_slide_html(
     position: relative;
     width: 1920px;
     height: 1080px;
-    padding: 80px 108px 156px 108px;
+    padding: 58px 108px 94px 108px;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     background:
-      radial-gradient(1200px 640px at 88% 8%, {t['accent_soft']}, transparent 60%),
-      radial-gradient(900px 540px at 12% 92%, {t['accent_alt_soft']}, transparent 60%),
+      radial-gradient(circle at 50% 50%, transparent 64%, rgba(4, 6, 12, 0.36) 100%),
+      radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+      radial-gradient(1100px 580px at 88% 8%, {t['accent_soft']}, transparent 60%),
+      radial-gradient(900px 520px at 12% 92%, {t['accent_alt_soft']}, transparent 60%),
       {t['bg']};
+    background-size: 100% 100%, 44px 44px, 100% 100%, 100% 100%, 100% 100%;
+  }}
+  .canvas::before {{
+    content: "";
+    position: absolute;
+    left: 108px;
+    right: 108px;
+    top: 32px;
+    height: 1px;
+    background: linear-gradient(90deg, {t['accent']}88, {t['border']} 35%, {t['border']} 65%, {t['accent']}88);
+    opacity: 0.72;
+    pointer-events: none;
   }}
   .slide-header {{
-    margin-bottom: 34px;
+    position: relative;
+    height: 208px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    padding-bottom: 18px;
+  }}
+  .title-top-header {{
+    justify-content: flex-end;
+    padding-bottom: 24px;
+  }}
+  .title-eyebrow-rule {{
+    width: 96px;
+    height: 4px;
+    border-radius: 99px;
+    background: {t['accent']};
+    box-shadow: 0 0 18px {t['accent_soft']};
+    margin-top: 12px;
   }}
   .header-meta {{
     display: flex;
     align-items: center;
-    gap: 18px;
-    margin-bottom: 16px;
+    gap: 14px;
+    margin-bottom: 14px;
   }}
   .slide-tag {{
     font-size: 16px;
@@ -340,8 +378,16 @@ def render_slide_html(
     letter-spacing: 0.14em;
     color: {t['accent']};
     background: {t['accent_soft']};
+    border: 1px solid {t['accent']}44;
     padding: 7px 15px;
-    border-radius: 6px;
+    border-radius: 7px;
+  }}
+  .meta-dot {{
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: {t['accent']};
+    opacity: 0.6;
   }}
   .deck-crumb {{
     font-size: 21px;
@@ -349,18 +395,33 @@ def render_slide_html(
     font-weight: 500;
   }}
   .slide-title {{
-    font-size: 72px;
+    font-size: 62px;
     font-weight: 800;
-    line-height: 1.08;
+    line-height: 1.07;
     letter-spacing: -0.028em;
     color: {t['text']};
-    max-width: 1620px;
+    max-width: 1680px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }}
+  .header-divider {{
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, {t['accent']} 0%, {t['accent']}88 28%, {t['border']} 65%, transparent 100%);
   }}
   .slide-main {{
-    flex: 1;
+    height: 720px;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     width: 100%;
+    padding-top: 10px;
   }}
   /* Title Layout */
   .layout-title {{
@@ -838,6 +899,35 @@ def render_slide_html(
   }}
   body[data-beat="flip"] .beat-old {{
     opacity: 0.56;
+  }}
+  /* Broadcast Glass Elevation & Eye Candy */
+  .flip-card,
+  .radar-visual,
+  .insight-block,
+  .hub-node,
+  .spoke-card,
+  .reframe-banner,
+  .inv-row,
+  .inv-pill,
+  .road-card,
+  .title-chip,
+  .flip-pill {{
+    box-shadow:
+      0 18px 42px rgba(2, 4, 10, 0.44),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  }}
+  .new-card,
+  .hub-node,
+  .reframe-block {{
+    box-shadow:
+      0 20px 48px rgba(2, 4, 10, 0.52),
+      0 0 36px {t['accent_soft']},
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }}
+  .flip-circle,
+  .road-num,
+  .progress-fill {{
+    box-shadow: 0 0 22px {t['accent_soft']};
   }}
 </style>
 </head>

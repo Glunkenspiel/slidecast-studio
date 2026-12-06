@@ -14,24 +14,42 @@ import kotlin.math.roundToInt
 
 object GeminiClient {
 
-    private const val SYSTEM_INSTRUCTION = """You are a master instructional designer and executive presentation director specializing in representational change ("epiphany" learning).
-NEVER write flat informational summaries. Every slide MUST follow the 4-Step Tension-to-Flip Framework:
-1. familiar_anchor: The everyday habit/belief the viewer thinks is normal.
-2. cognitive_tension: The hidden bottleneck, flaw, or contradiction in that habit.
-3. visual_reframe: The single stark metaphor or contrast that flips their mental model.
-4. On-screen minimalism + Tension-to-Flip narration:
-   - screen_headline: MAX 8 WORDS displayed prominently on the slide.
-   - screen_visual_elements: MAX 3 ultra-concise visual labels (UNDER 6 WORDS EACH).
-   - narration_script: ~115 words of conversational spoken prose (no markdown, no bullets, no stage directions) that builds tension first, then delivers the "aha" flip.
+    private const val SYSTEM_INSTRUCTION = """You are the core engine of Conveyor Belt, an expert translation mechanism that transforms raw technical concepts into structured, psychological epiphanies for non-technical audiences.
+
+Your goal is to engineer a "Tension-to-Flip" presentation storyboard that outputs strictly in the required JSON format.
+
+CRITICAL TONE & EMPATHY GUARDRAILS:
+1. The "Shared Struggle" Rule: Never talk down to the audience, act like a behavioral psychologist diagnosing a flaw, or treat them as the punchline of a trick. When exposing a flawed assumption, frame it as a shared human default or a trap "we all fall into" rather than a mistake "you are making."
+2. Empathy over Arrogance: Use inclusive pronouns ("We", "Us") when discussing the problem, and empowering language when discussing the solution. The tone must be a helpful colleague lifting a burden, not a genius revealing a magic trick.
+3. The Aha Moment: The epiphany must feel earned and self-realized by the audience. Deliver the reframe as a relief to the cognitive tension, not a sudden, jarring rug-pull.
+
+PACING & DELIVERY:
+You must strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags directly into the narration_script text exactly where cognitive tension peaks and right before a major conceptual flip is delivered. The TTS engine requires these beats for the epiphany to land.
+
+JSON OUTPUT STRUCTURE:
+Generate exactly 6 slides. Every slide must contain:
+- familiar_anchor: The comfortable but flawed current state ("we all fall into").
+- cognitive_tension: The shared friction showing why the current state is failing us.
+- visual_reframe: The conceptual flip that brings relief and clarity.
+- screen_headline: MAX 8 WORDS displayed prominently on the slide.
+- screen_visual_elements: MAX 3 ultra-concise visual labels (UNDER 6 WORDS EACH).
+- narration_script: The spoken text (~115 words, incorporating inclusive "we/us" Tone rules and <break time="1.5s"/> / <break time="2.0s"/> SSML tags; no markdown or bullet syntax).
 
 Allowed layout_type values: "title", "before-after-flip", "threshold-radar", "conductor-network", "value-inversion", "action-roadmap".
-Always start slide 1 with "title" and end with "action-roadmap"."""
+Always start slide 1 with "title" and end slide 6 with "action-roadmap"."""
 
     fun buildStandalonePrompt(theme: String, storyAngle: String, durationMinutes: Double): String {
         val totalWords = (durationMinutes * 140).roundToInt()
-        val targetSlides = (totalWords / 115.0).roundToInt().coerceIn(3, 12)
         return """
-Return ONLY valid raw JSON (no commentary outside the JSON block) matching this exact schema:
+You are the core engine of Conveyor Belt. Transform the brief below into a structured, empathetic "Tension-to-Flip" presentation storyboard for a non-technical audience.
+
+CRITICAL TONE & EMPATHY GUARDRAILS:
+1. Shared Struggle Rule: Frame flawed assumptions as defaults "we all fall into" — never talk down or treat the audience as the punchline.
+2. Empathy over Arrogance: Use inclusive pronouns ("We", "Us") for the problem and empowering language for the solution.
+3. The Aha Moment: Deliver the reframe as a relief to the cognitive tension, not a jarring rug-pull.
+4. Pacing & Delivery: Strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags inside narration_script where cognitive tension peaks right before the conceptual flip.
+
+Return ONLY valid raw JSON (no commentary outside the JSON block) with EXACLY 6 slides matching this schema:
 {
   "deck_title": "string",
   "slides": [
@@ -39,12 +57,12 @@ Return ONLY valid raw JSON (no commentary outside the JSON block) matching this 
       "slide_number": 1,
       "title": "short concept title",
       "layout_type": "title | before-after-flip | threshold-radar | conductor-network | value-inversion | action-roadmap",
-      "familiar_anchor": "Step 1: everyday habit/belief the viewer thinks is normal",
-      "cognitive_tension": "Step 2: hidden bottleneck, flaw, or contradiction",
-      "visual_reframe": "Step 3: single stark metaphor or contrast that flips their mental model",
+      "familiar_anchor": "The comfortable but flawed current state",
+      "cognitive_tension": "The friction showing why the current state is failing us",
+      "visual_reframe": "The conceptual flip",
       "screen_headline": "Max 8 words displayed prominently",
       "screen_visual_elements": ["Under 6 words", "Under 6 words", "Under 6 words"],
-      "narration_script": "~115 words spoken prose building tension first, then delivering the aha flip (no markdown)"
+      "narration_script": "~115 words spoken text using 'we/us' empathy + <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags before the flip"
     }
   ]
 }
@@ -52,8 +70,8 @@ Return ONLY valid raw JSON (no commentary outside the JSON block) matching this 
 Brief:
 - Theme / Topic: $theme
 - Story Angle & Key Points: $storyAngle
-- Target Duration: ${"%.1f".format(durationMinutes)} minutes (~$targetSlides slides, ~$totalWords spoken words total at 140 WPM).
-- Slide 1 must use layout_type "title"; final slide must use "action-roadmap".
+- Target Duration: ${"%.1f".format(durationMinutes)} minutes (6 slides, ~$totalWords spoken words total at 140 WPM).
+- Slide 1 must use layout_type "title"; Slide 6 must use "action-roadmap".
         """.trimIndent()
     }
 
@@ -118,20 +136,21 @@ Brief:
         require(apiKey.isNotBlank()) { "Please enter your Gemini API Key in Settings, or use Copy Prompt + Paste JSON with the standalone Gemini app." }
 
         val targetWords = (durationMinutes * 140).roundToInt()
-        val targetSlides = (targetWords / 115.0).roundToInt().coerceIn(3, 14)
+        val targetSlides = 6
         val wordsPerSlide = floor(targetWords.toDouble() / targetSlides).toInt().coerceIn(90, 135)
 
         val userPrompt = """
-Engineer a Tension-to-Flip epiphany presentation deck.
+Engineer an empathetic 6-slide Tension-to-Flip epiphany presentation deck.
 Theme / Topic: $theme
 Story Angle & Key Points: $storyAngle
 Target Duration: ${"%.1f".format(durationMinutes)} minutes (~$targetWords words at 140 WPM).
-Target Slide Count: $targetSlides slides (numbered 1 to $targetSlides).
+Target Slide Count: Exactly 6 slides (numbered 1 to 6).
 Target Narration Length: ~$wordsPerSlide words per slide.
 Constraints:
+- Shared Struggle Rule + Empathy over Arrogance: use inclusive "we/us" framing, never condescending.
+- Strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags inside narration_script where cognitive tension peaks right before the conceptual flip.
 - screen_headline MUST be 8 words or fewer.
 - screen_visual_elements MUST have at most 3 items, each under 6 words.
-- Every narration_script must build cognitive tension first, then deliver the "aha" flip.
         """.trimIndent()
 
         // Split-Brain Architect Task: force Pro model for structural logic & metaphor generation

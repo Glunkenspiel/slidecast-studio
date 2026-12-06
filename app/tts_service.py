@@ -161,9 +161,44 @@ def _fallback_proportional_cues(text: str, duration_sec: float) -> list[CaptionC
     return cues
 
 
+_SSML_BREAK_RE = re.compile(r"<break\s+time=[\"']\s*([0-9]+(?:\.[0-9]+)?)\s*(ms|s)?\s*[\"']\s*/?>", re.IGNORECASE)
+
+
+def _strip_ssml(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text or "")).strip() or "Thank you for watching."
+
+
+def _split_ssml_beats(text: str) -> list[tuple[str, float]]:
+    """Split narration text on SSML <break time="..."/> tags into (spoken_text, trailing_pause_sec) segments."""
+    raw = text or ""
+    matches = list(_SSML_BREAK_RE.finditer(raw))
+    if not matches:
+        return [(_strip_ssml(raw), 0.0)]
+
+    segments: list[tuple[str, float]] = []
+    pos = 0
+    for m in matches:
+        chunk = _strip_ssml(raw[pos : m.start()]) if pos < m.start() else ""
+        val = float(m.group(1))
+        unit = (m.group(2) or "s").lower()
+        pause_sec = val / 1000.0 if unit == "ms" else val
+        pause_sec = max(0.05, min(6.0, pause_sec))
+        if chunk:
+            segments.append((chunk, pause_sec))
+        elif segments:
+            prev_txt, prev_pause = segments[-1]
+            segments[-1] = (prev_txt, min(6.0, prev_pause + pause_sec))
+        pos = m.end()
+
+    tail = _strip_ssml(raw[pos:]) if pos < len(raw) else ""
+    if tail:
+        segments.append((tail, 0.0))
+
+    return segments or [(_strip_ssml(raw), 0.0)]
+
+
 def _clean_script(text: str) -> str:
-    cleaned = re.sub(r"\s+", " ", text or "").strip()
-    return cleaned or "Thank you for watching."
+    return _strip_ssml(text)
 
 
 async def _generate_edge_tts_audio(
@@ -221,16 +256,65 @@ async def generate_audio(
 ) -> str:
     """
     Routes TTS generation based on available budget/premium flag.
-    Defaults to free 'edge-tts' ('en-US-ChristopherNeural') for dogfooding/drafting,
-    bypassing premium APIs when tokens or credentials are low or unavailable.
+    Honors SSML <break time="1.5s"/> / <break time="2.0s"/> tags by inserting exact
+    silence beats between synthesized phrases so every TTS engine delivers the pause.
     """
-    if use_premium_voice and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
-        try:
-            return await _generate_premium_audio(text, output_path, voice=voice)
-        except Exception:
-            # Automatically fall back to free edge-tts if premium quota/tokens/credentials fail
-            return await _generate_edge_tts_audio(text, output_path, voice=DEFAULT_DRAFT_VOICE)
-    return await _generate_edge_tts_audio(text, output_path, voice=voice)
+    segments = _split_ssml_beats(text)
+    if len(segments) == 1 and segments[0][1] <= 0.0:
+        cleaned = segments[0][0]
+        if use_premium_voice and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+            try:
+                return await _generate_premium_audio(cleaned, output_path, voice=voice)
+            except Exception:
+                return await _generate_edge_tts_audio(cleaned, output_path, voice=DEFAULT_DRAFT_VOICE)
+        return await _generate_edge_tts_audio(cleaned, output_path, voice=voice)
+
+    # Multi-segment with SSML <break time="..."/> dramatic beats
+    out_p = Path(output_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    part_files: list[Path] = []
+    concat_inputs: list[str] = []
+    filter_parts: list[str] = []
+
+    try:
+        for i, (seg_text, pause_sec) in enumerate(segments):
+            part_mp3 = out_p.parent / f".{out_p.stem}_part_{i}.mp3"
+            part_files.append(part_mp3)
+            if use_premium_voice and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+                try:
+                    await _generate_premium_audio(seg_text, str(part_mp3), voice=voice)
+                except Exception:
+                    await _generate_edge_tts_audio(seg_text, str(part_mp3), voice=DEFAULT_DRAFT_VOICE)
+            else:
+                await _generate_edge_tts_audio(seg_text, str(part_mp3), voice=voice)
+
+            seg_dur = probe_audio_duration(part_mp3)
+            whole_dur = seg_dur + pause_sec
+            concat_inputs.extend(["-i", str(part_mp3.resolve())])
+            pad_clause = f",apad=whole_dur={whole_dur:.4f}" if pause_sec > 0.01 else ""
+            filter_parts.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo{pad_clause}[p{i}]")
+
+        concat_str = "".join(f"[p{i}]" for i in range(len(segments)))
+        filter_parts.append(f"{concat_str}concat=n={len(segments)}:v=0:a=1[out]")
+
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            *concat_inputs,
+            "-filter_complex", ";".join(filter_parts),
+            "-map", "[out]",
+            "-c:a", "libmp3lame", "-b:a", "192k",
+            str(out_p.resolve()),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg SSML pause stitching failed: {stderr.decode('utf-8', errors='replace')}")
+    finally:
+        for pf in part_files:
+            pf.unlink(missing_ok=True)
+
+    return str(out_p)
 
 
 def synthesize_with_gcp_tts(text: str, voice: str, output_mp3: Path) -> SlideAudioResult:
@@ -285,21 +369,20 @@ async def synthesize_slide_audio(
 ) -> SlideAudioResult:
     """
     Main slide audio generation entrypoint: defaults to free edge-tts CLI subprocess
-    ('en-US-ChristopherNeural') for drafting/dogfooding, bypassing premium APIs unless
-    explicitly requested with valid credentials (and falling back to edge-tts on failure).
+    ('en-US-ChristopherNeural') for drafting/dogfooding, honors SSML <break time="..."/> beats,
+    and strips XML tags from caption cues.
     """
-    cleaned = _clean_script(text)
     wants_premium = use_premium_voice or (provider == "gcp")
 
     await generate_audio(
-        text=cleaned,
+        text=text or "",
         output_path=str(output_mp3),
         use_premium_voice=wants_premium,
         voice=voice or DEFAULT_DRAFT_VOICE,
     )
 
     duration = probe_audio_duration(output_mp3)
-    cues = _fallback_proportional_cues(cleaned, duration)
+    cues = _fallback_proportional_cues(_strip_ssml(text), duration)
     return SlideAudioResult(audio_path=output_mp3, duration_sec=duration, cues=cues)
 
 

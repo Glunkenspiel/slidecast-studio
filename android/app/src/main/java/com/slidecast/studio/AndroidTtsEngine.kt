@@ -43,8 +43,140 @@ class AndroidTtsEngine(context: Context) {
             "gemini:Orus" to "Gemini Studio AI — Orus (Calm Baritone)"
         )
 
+        private val SSML_BREAK_REGEX = Regex(
+            """<break\s+time=["']\s*([0-9]+(?:\.[0-9]+)?)\s*(ms|s)?\s*["']\s*/?>""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun stripSsmlTags(raw: String): String {
+            return raw.replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .ifEmpty { "Thank you for watching." }
+        }
+
+        fun splitSsmlBeats(raw: String): List<Pair<String, Double>> {
+            val matches = SSML_BREAK_REGEX.findAll(raw).toList()
+            if (matches.isEmpty()) {
+                return listOf(stripSsmlTags(raw) to 0.0)
+            }
+            val segments = mutableListOf<Pair<String, Double>>()
+            var pos = 0
+            for (m in matches) {
+                val chunk = if (pos < m.range.first) stripSsmlTags(raw.substring(pos, m.range.first)) else ""
+                val num = m.groupValues[1].toDoubleOrNull() ?: 1.5
+                val unit = m.groupValues[2].lowercase()
+                val pauseSec = (if (unit == "ms") num / 1000.0 else num).coerceIn(0.05, 6.0)
+                if (chunk.isNotEmpty() && chunk != "Thank you for watching.") {
+                    segments.add(chunk to pauseSec)
+                } else if (segments.isNotEmpty()) {
+                    val last = segments.last()
+                    segments[segments.lastIndex] = last.first to minOf(6.0, last.second + pauseSec)
+                }
+                pos = m.range.last + 1
+            }
+            if (pos < raw.length) {
+                val tail = stripSsmlTags(raw.substring(pos))
+                if (tail.isNotEmpty() && tail != "Thank you for watching.") {
+                    segments.add(tail to 0.0)
+                }
+            }
+            return segments.ifEmpty { listOf(stripSsmlTags(raw) to 0.0) }
+        }
+
+        suspend fun synthesizeWithBreakBeats(
+            rawText: String,
+            outWav: File,
+            synthesizeSegment: suspend (segmentText: String, segWav: File) -> SynthesizedAudio
+        ): SynthesizedAudio {
+            val segments = splitSsmlBeats(rawText)
+            if (segments.size == 1 && segments[0].second <= 0.0) {
+                return synthesizeSegment(segments[0].first, outWav)
+            }
+
+            val segResults = mutableListOf<Pair<SynthesizedAudio, Double>>()
+            val tempFiles = mutableListOf<File>()
+            try {
+                for ((idx, pair) in segments.withIndex()) {
+                    val segFile = File(outWav.parentFile, "${outWav.nameWithoutExtension}_seg_$idx.wav")
+                    tempFiles.add(segFile)
+                    val res = synthesizeSegment(pair.first, segFile)
+                    segResults.add(res to pair.second)
+                }
+
+                val targetRate = segResults.first().first.sampleRate
+                val targetCh = segResults.first().first.channels
+                val combinedPcm = java.io.ByteArrayOutputStream()
+                val cues = mutableListOf<CaptionCue>()
+                var cursorSec = 0.0
+
+                for ((res, pauseSec) in segResults) {
+                    val aligned = if (res.sampleRate == targetRate && res.channels == targetCh) {
+                        res.pcmBytes
+                    } else {
+                        resamplePcm(res.pcmBytes, res.sampleRate, res.channels, targetRate, targetCh)
+                    }
+                    combinedPcm.write(aligned)
+                    val segDur = aligned.size.toDouble() / maxOf(1, targetRate * targetCh * 2)
+                    cues.addAll(buildProportionalCues(res.cues.joinToString(" ") { it.text }.ifEmpty { " " }, segDur)
+                        .map { CaptionCue(cursorSec + it.startSec, cursorSec + it.endSec, it.text) })
+                    cursorSec += segDur
+
+                    if (pauseSec > 0.02) {
+                        val silenceBytes = ((pauseSec * targetRate).toInt() * targetCh * 2).coerceAtLeast(0)
+                        combinedPcm.write(ByteArray(silenceBytes))
+                        cursorSec += pauseSec
+                    }
+                }
+
+                val finalPcm = combinedPcm.toByteArray()
+                writeWavFile(outWav, finalPcm, targetRate, targetCh)
+                val totalDur = maxOf(0.4, finalPcm.size.toDouble() / maxOf(1, targetRate * targetCh * 2))
+                return SynthesizedAudio(
+                    wavFile = outWav,
+                    sampleRate = targetRate,
+                    channels = targetCh,
+                    pcmBytes = finalPcm,
+                    durationSec = totalDur,
+                    cues = cues
+                )
+            } finally {
+                tempFiles.forEach { it.delete() }
+            }
+        }
+
+        private fun resamplePcm(pcm: ByteArray, srcRate: Int, srcCh: Int, dstRate: Int, dstCh: Int): ByteArray {
+            val sRate = if (srcRate > 0) srcRate else 24000
+            val sCh = if (srcCh >= 2) 2 else 1
+            val sFrames = pcm.size / (sCh * 2)
+            if (sFrames <= 0) return ByteArray(0)
+            val dFrames = maxOf(1, ((sFrames.toLong() * dstRate) / sRate).toInt())
+            val srcBuf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+            val dst = ByteArray(dFrames * dstCh * 2)
+            val dstBuf = ByteBuffer.wrap(dst).order(ByteOrder.LITTLE_ENDIAN)
+            val ratio = sRate.toDouble() / dstRate.toDouble()
+            for (i in 0 until dFrames) {
+                val pos = i * ratio
+                val i0 = pos.toInt().coerceIn(0, sFrames - 1)
+                val i1 = (i0 + 1).coerceIn(0, sFrames - 1)
+                val frac = pos - i0
+                val l0 = srcBuf.getShort(i0 * sCh * 2).toInt()
+                val l1 = srcBuf.getShort(i1 * sCh * 2).toInt()
+                val l = (l0 + (l1 - l0) * frac).toInt().coerceIn(-32768, 32767).toShort()
+                dstBuf.putShort(l)
+                if (dstCh >= 2) {
+                    val r0 = if (sCh >= 2) srcBuf.getShort(i0 * 4 + 2).toInt() else l0
+                    val r1 = if (sCh >= 2) srcBuf.getShort(i1 * 4 + 2).toInt() else l1
+                    val r = (r0 + (r1 - r0) * frac).toInt().coerceIn(-32768, 32767).toShort()
+                    dstBuf.putShort(r)
+                }
+            }
+            return dst
+        }
+
         fun buildProportionalCues(text: String, durationSec: Double): List<CaptionCue> {
-            val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val clean = stripSsmlTags(text)
+            val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
             if (words.isEmpty()) return emptyList()
             val chunks = words.chunked(8).map { it.joinToString(" ") }
             val totalChars = chunks.sumOf { it.length }.coerceAtLeast(1)

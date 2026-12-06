@@ -222,6 +222,12 @@ def test_split_brain_routing_and_tts_fallback() -> None:
 
     assert recorded_cmd[0][:4] == ("edge-tts", "--voice", "en-US-ChristopherNeural", "--text")
 
+    # Verify SSML <break time="1.5s"/> / <break time="2.0s"/> beats parse cleanly and strip from captions
+    ssml_script = 'We all run into this bottleneck. <break time="1.5s"/> Here is how we flip it. <break time="2.0s"/> Now it runs smoothly.'
+    beats = tts_service._split_ssml_beats(ssml_script)
+    assert len(beats) == 3 and abs(beats[0][1] - 1.5) < 0.01 and abs(beats[1][1] - 2.0) < 0.01
+    assert "<break" not in tts_service._strip_ssml(ssml_script)
+
 
 if __name__ == "__main__":
     test_split_brain_routing_and_tts_fallback()

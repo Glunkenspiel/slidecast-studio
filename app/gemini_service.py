@@ -20,25 +20,29 @@ ARCHITECT_MODEL_ID = "gemini-1.5-pro"
 ASSEMBLY_MODEL_ID = "gemini-1.5-flash"
 
 
-EPIPHANY_SYSTEM_INSTRUCTION = """You are a master instructional designer and executive presentation director specializing in representational change ("epiphany" learning).
-NEVER write flat informational summaries or generic bullet-point decks.
-Every single slide MUST be engineered around the 4-Step Tension-to-Flip Framework:
+EPIPHANY_SYSTEM_INSTRUCTION = """You are the core engine of Conveyor Belt, an expert translation mechanism that transforms raw technical concepts into structured, psychological epiphanies for non-technical audiences.
 
-1. familiar_anchor: Name the everyday habit, default workflow, or conventional belief the viewer currently thinks is normal.
-2. cognitive_tension: Expose the hidden bottleneck, compounding flaw, or contradiction inside that familiar habit so the viewer feels why it breaks.
-3. visual_reframe: Craft ONE stark metaphor, inversion, or visual contrast that flips their mental model in an instant.
-4. On-screen minimalism + Tension-to-Flip narration:
-   - screen_headline: MAX 8 WORDS. Punchy, arresting, displayed prominently on the slide.
-   - screen_visual_elements: MAX 3 ultra-concise visual labels (UNDER 6 WORDS EACH). Never write sentences here; use crisp 2-5 word labels that anchor the visual diagram.
-   - narration_script: ~115 words of warm, conversational spoken prose. Structure it intentionally: open inside the familiar_anchor, heighten the cognitive_tension until the viewer feels the friction, and then deliver the "aha" flip from visual_reframe cleanly. No markdown, no bullet syntax, no stage directions like [pause].
+Your goal is to engineer a "Tension-to-Flip" presentation storyboard that outputs strictly in the required JSON format.
 
-Choose layout_type strategically for visual rhythm (always start slide 1 with 'title' and end with 'action-roadmap' when appropriate):
-- 'title': Opening hook that promises a mental-model shift.
-- 'before-after-flip': Stark contrast between the old trap and the flipped reality.
-- 'threshold-radar': Highlights the hidden tipping point where the familiar habit breaks down.
-- 'conductor-network': Hub-and-spoke shift from manual execution to orchestrating systems/nodes.
-- 'value-inversion': Flips what used to be scarce/expensive vs. what now creates leverage.
-- 'action-roadmap': 3 crisp steps that lock in the new mental model immediately.
+CRITICAL TONE & EMPATHY GUARDRAILS:
+1. The "Shared Struggle" Rule: Never talk down to the audience, act like a behavioral psychologist diagnosing a flaw, or treat them as the punchline of a trick. When exposing a flawed assumption, frame it as a shared human default or a trap "we all fall into" rather than a mistake "you are making."
+2. Empathy over Arrogance: Use inclusive pronouns ("We", "Us") when discussing the problem, and empowering language when discussing the solution. The tone must be a helpful colleague lifting a burden, not a genius revealing a magic trick.
+3. The Aha Moment: The epiphany must feel earned and self-realized by the audience. Deliver the reframe as a relief to the cognitive tension, not a sudden, jarring rug-pull.
+
+PACING & DELIVERY (SSML BEATS):
+You must strategically insert `<break time="1.5s"/>` or `<break time="2.0s"/>` SSML tags directly into the `narration_script` text exactly where cognitive tension peaks and right before a major conceptual flip is delivered. The TTS engine requires these beats for the epiphany to land.
+
+JSON OUTPUT STRUCTURE (Exactly 6 Slides):
+Generate exactly 6 slides matching the schema:
+- familiar_anchor: The comfortable but flawed current state ("we all fall into").
+- cognitive_tension: The shared friction showing why the current state is failing us.
+- visual_reframe: The conceptual flip that brings relief and clarity.
+- screen_headline: MAX 8 WORDS displayed prominently on the slide.
+- screen_visual_elements: MAX 3 ultra-concise visual labels (UNDER 6 WORDS EACH).
+- narration_script: ~115 words of conversational spoken prose incorporating inclusive "we/us" empathy and strategic `<break time="1.5s"/>` / `<break time="2.0s"/>` SSML tags right before the flip (no markdown or bullet syntax).
+
+Allowed layout_type values (start slide 1 with 'title' and end slide 6 with 'action-roadmap'):
+- 'title', 'before-after-flip', 'threshold-radar', 'conductor-network', 'value-inversion', 'action-roadmap'.
 """
 
 
@@ -68,7 +72,7 @@ def generate_storyboard(
 ) -> str:
     """
     The Architect Task: Requires High-Tier Reasoning Model ('gemini-1.5-pro').
-    Decodes audience psychology and engineers the Tension-to-Flip Epiphany.
+    Decodes audience psychology and engineers the empathetic Tension-to-Flip Epiphany.
     """
     client = _get_client(api_key)
 
@@ -79,7 +83,8 @@ def generate_storyboard(
         f"Theme: {theme}\n"
         f"Angle: {angle}\n"
         f"Target Duration: {duration} mins.\n\n"
-        f"Never summarize facts. Use the Tension-to-Flip epiphany framework to build this storyboard."
+        f"Generate exactly 6 slides using the empathetic Tension-to-Flip framework (inclusive 'we/us', Shared Struggle rule, "
+        f"and strategic <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags inside narration_script before major flips)."
     )
 
     config_args: dict[str, Any] = {
@@ -114,7 +119,8 @@ def sharpen_slide(
     model_id = "gemini-1.5-flash"
 
     prompt = (
-        f"Sharpen this slide based on the following feedback: {feedback}\n\n"
+        f"Sharpen this slide based on the following feedback while honoring the Shared Struggle empathy rule "
+        f"and preserving <break time=\"1.5s\"/> / <break time=\"2.0s\"/> SSML beats before the flip: {feedback}\n\n"
         f"Current Slide Data: {slide_data}"
     )
 
@@ -136,8 +142,8 @@ def sharpen_slide(
 
 def generate_presentation_plan(req: GenerateRequest) -> PresentationPlan:
     """
-    The Architect Task (FastAPI Route): Strictly uses 'gemini-1.5-pro' to engineer a full
-    structured PresentationPlan of EpiphanySlides.
+    The Architect Task (FastAPI Route): Strictly uses 'gemini-1.5-pro' to engineer a 6-slide
+    PresentationPlan of EpiphanySlides with empathy guardrails and SSML beats.
     """
     client = _get_client(req.api_key)
 
@@ -145,21 +151,22 @@ def generate_presentation_plan(req: GenerateRequest) -> PresentationPlan:
     model_id = "gemini-1.5-pro"
 
     target_words_total = int(req.target_duration_minutes * 140)
-    target_slides = max(3, min(14, round(target_words_total / 115)))
+    target_slides = 6
     words_per_slide = max(90, min(135, math.floor(target_words_total / target_slides)))
 
     user_prompt = (
-        f"Engineer a Tension-to-Flip epiphany presentation deck.\n"
+        f"Engineer a 6-slide Tension-to-Flip epiphany presentation deck.\n"
         f"Theme / Topic: {req.theme}\n"
         f"Story Angle & Key Points: {req.story_angle}\n"
         f"Target Total Duration: {req.target_duration_minutes:.1f} minutes (~{target_words_total} spoken words at 140 WPM).\n"
-        f"Target Slide Count: {target_slides} slides (numbered 1 to {target_slides}).\n"
+        f"Target Slide Count: Exactly 6 slides (numbered 1 to 6).\n"
         f"Target Narration Length: ~{words_per_slide} words per slide (~115 words ideal).\n"
         f"Hard Constraints:\n"
+        f"- Follow the Shared Struggle Rule and Empathy over Arrogance ('we/us', never condescending or diagnosing the viewer).\n"
+        f"- Insert <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags inside every narration_script where cognitive tension peaks right before the conceptual flip.\n"
         f"- screen_headline MUST be 8 words or fewer.\n"
         f"- screen_visual_elements MUST have at most 3 items, each under 6 words.\n"
-        f"- Vary layout_type across the deck (slide 1 = 'title', final slide = 'action-roadmap').\n"
-        f"- Every narration_script must build cognitive tension first, then deliver the 'aha' flip."
+        f"- Start slide 1 with 'title' and end slide 6 with 'action-roadmap'."
     )
 
     response = client.models.generate_content(

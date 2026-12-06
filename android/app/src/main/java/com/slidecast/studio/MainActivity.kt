@@ -448,18 +448,20 @@ class MainActivity : AppCompatActivity() {
                             val wavFile = File(workDir, "slide_${idx + 1}.wav")
                             val curPct = 5 + (idx * 34 / total)
                             val attempt = runCatching {
-                                when {
-                                    useEdgeTts -> {
-                                        EdgeTtsClient.synthesizeSpeech(activeVoiceId, slide.narrationScript, wavFile)
-                                    }
-                                    useGeminiTts -> {
-                                        require(apiKey.isNotBlank()) { "Gemini API Key is not set." }
-                                        GeminiClient.synthesizeSpeech(apiKey, activeVoiceId, slide.narrationScript, wavFile) { waitMsg ->
-                                            progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                                AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
+                                    when {
+                                        useEdgeTts -> {
+                                            EdgeTtsClient.synthesizeSpeech(activeVoiceId, segText, segWav)
                                         }
-                                    }
-                                    else -> {
-                                        ttsEngine.synthesizeSlide(slide.narrationScript, activeVoiceId, wavFile)
+                                        useGeminiTts -> {
+                                            require(apiKey.isNotBlank()) { "Gemini API Key is not set." }
+                                            GeminiClient.synthesizeSpeech(apiKey, activeVoiceId, segText, segWav) { waitMsg ->
+                                                progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                                            }
+                                        }
+                                        else -> {
+                                            ttsEngine.synthesizeSlide(segText, activeVoiceId, segWav)
+                                        }
                                     }
                                 }
                             }

@@ -12,4 +12,19 @@ class EdgeTtsTokenTest {
             actual
         )
     }
+
+    @Test
+    fun ssmlBreakBeatsAreParsedAndStrippedFromCaptions() {
+        val raw = "We all fall into this habit. <break time=\"1.5s\"/> What if we flipped it? <break time='2.0s'/> Everything gets lighter."
+        val beats = AndroidTtsEngine.splitSsmlBeats(raw)
+        assertEquals(3, beats.size)
+        assertEquals("We all fall into this habit.", beats[0].first)
+        assertEquals(1.5, beats[0].second, 0.001)
+        assertEquals("What if we flipped it?", beats[1].first)
+        assertEquals(2.0, beats[1].second, 0.001)
+        assertEquals("Everything gets lighter.", beats[2].first)
+
+        val cues = AndroidTtsEngine.buildProportionalCues(raw, 10.0)
+        assert(cues.none { it.text.contains("<break") })
+    }
 }

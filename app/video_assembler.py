@@ -107,8 +107,8 @@ async def assemble_video(
     concat_inputs = "".join(f"[a{i}]" for i in range(num_slides))
     audio_filters.append(
         f"{concat_inputs}concat=n={num_slides}:v=0:a=1,"
-        f"highpass=f=70,acompressor=threshold=-20dB:ratio=2.2:attack=12:release=140:makeup=1.5dB,"
-        f"loudnorm=I=-16:TP=-1.5:LRA=7[narr_master]"
+        f"highpass=f=70,acompressor=threshold=-22dB:ratio=1.6:attack=20:release=180:makeup=0dB,"
+        f"loudnorm=I=-18.5:TP=-2.0:LRA=9[narr_master]"
     )
 
     aha_wav = work_dir / "aha_sfx.wav"

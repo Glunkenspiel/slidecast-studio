@@ -287,6 +287,9 @@ object MediaCodecVideoAssembler {
 
         val chunkBytes = ByteArray(16384)
         var frameIdx = 0
+        var limGain = 1.0
+        val limRelease = kotlin.math.exp(-1.0 / (0.080 * TARGET_SAMPLE_RATE))
+        val ceiling = 28180.0 // 0.86 full scale — completely linear below this!
         srcPcmFile.inputStream().buffered().use { inp ->
             outMixedPcmFile.outputStream().buffered().use { out ->
                 while (true) {
@@ -308,12 +311,14 @@ object MediaCodecVideoAssembler {
                             }
                         }
                         if (addL != 0 || addR != 0) {
-                            // Subtle 10% dip lets soft notification nudge stay audible without breaking flow
                             val duck = if (minOff < (0.35 * TARGET_SAMPLE_RATE)) 0.90 else 1.0
                             val sumL = bb.getShort(pos).toDouble() * duck + addL.toDouble()
                             val sumR = bb.getShort(pos + 2).toDouble() * duck + addR.toDouble()
-                            val l = (kotlin.math.tanh(sumL / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
-                            val r = (kotlin.math.tanh(sumR / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
+                            val peak = kotlin.math.max(kotlin.math.abs(sumL), kotlin.math.abs(sumR))
+                            val targetGain = if (peak > ceiling) ceiling / peak else 1.0
+                            limGain = if (targetGain < limGain) targetGain else (limRelease * limGain + (1.0 - limRelease) * targetGain)
+                            val l = (sumL * limGain).roundToInt().coerceIn(-32768, 32767)
+                            val r = (sumR * limGain).roundToInt().coerceIn(-32768, 32767)
                             bb.putShort(pos, l.toShort())
                             bb.putShort(pos + 2, r.toShort())
                         }
@@ -390,6 +395,9 @@ object MediaCodecVideoAssembler {
         var speechEnv = 0.0
         val attackCoef = kotlin.math.exp(-1.0 / (0.015 * TARGET_SAMPLE_RATE))
         val releaseCoef = kotlin.math.exp(-1.0 / (0.240 * TARGET_SAMPLE_RATE))
+        var limGain = 1.0
+        val limRelease = kotlin.math.exp(-1.0 / (0.080 * TARGET_SAMPLE_RATE))
+        val ceiling = 28180.0 // Linear below 0.86 full scale — zero waveshaping distortion!
 
         narrationPcmFile.inputStream().buffered().use { inp ->
             outMixedPcmFile.outputStream().buffered().use { out ->
@@ -410,8 +418,8 @@ object MediaCodecVideoAssembler {
                                 releaseCoef * speechEnv + (1.0 - releaseCoef) * mag
                             }
                             // Duck BGM smoothly by up to ~4.8 dB when active narration speaks; bloom cleanly on pauses
-                            val speechActivity = ((speechEnv - 0.018) / 0.06).coerceIn(0.0, 1.0)
-                            val duckMult = 1.0 - 0.42 * speechActivity
+                            val speechActivity = ((speechEnv - 0.015) / 0.05).coerceIn(0.0, 1.0)
+                            val duckMult = 1.0 - 0.44 * speechActivity
 
                             val bgmOffset = frameIdx - introFrames
                             val loopedFrame = bgmOffset % bgmFrames
@@ -427,8 +435,11 @@ object MediaCodecVideoAssembler {
                             val br = bgmBuf.getShort(loopedFrame * 4 + 2).toDouble()
                             val mixL = nl + bl * gain
                             val mixR = nr + br * gain
-                            val outL = (kotlin.math.tanh(mixL / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
-                            val outR = (kotlin.math.tanh(mixR / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
+                            val peak = kotlin.math.max(kotlin.math.abs(mixL), kotlin.math.abs(mixR))
+                            val targetGain = if (peak > ceiling) ceiling / peak else 1.0
+                            limGain = if (targetGain < limGain) targetGain else (limRelease * limGain + (1.0 - limRelease) * targetGain)
+                            val outL = (mixL * limGain).roundToInt().coerceIn(-32768, 32767)
+                            val outR = (mixR * limGain).roundToInt().coerceIn(-32768, 32767)
                             bb.putShort(pos, outL.toShort())
                             bb.putShort(pos + 2, outR.toShort())
                         }
@@ -442,11 +453,12 @@ object MediaCodecVideoAssembler {
     }
 
     /**
-     * Studio narration conditioning pipeline:
+     * Studio narration conditioning pipeline (zero-saturation linear path):
      *  1) Cubic Catmull-Rom resample to 48kHz stereo
      *  2) 65Hz 1st-order high-pass filter (removes DC offset & sub-bass rumble)
-     *  3) Active-speech RMS loudness normalization to -16 dBFS
-     *  4) 10ms fade-in / 14ms fade-out micro-declick + tanh soft-peak limiter
+     *  3) Active-speech RMS loudness normalization to -19 dBFS, strictly peak-capped
+     *     at 0.78 (-2.1 dBFS) so speech transients never saturate or clip
+     *  4) 10ms fade-in / 14ms fade-out micro-declick (100% linear, zero waveshaping)
      */
     private fun masterNarrationClipToTargetStereo(pcm: ByteArray, srcRate: Int, srcChannels: Int): ByteArray {
         val stereo = resampleToTargetStereo(pcm, srcRate, srcChannels)
@@ -465,6 +477,7 @@ object MediaCodecVideoAssembler {
         var prevOutR = 0.0
         var activeEnergy = 0.0
         var activeCount = 0
+        var maxPeak = 0.01
 
         for (i in 0 until numFrames) {
             val inL = bb.getShort(i * 4).toDouble() / 32768.0
@@ -478,6 +491,9 @@ object MediaCodecVideoAssembler {
             lArr[i] = hpL
             rArr[i] = hpR
 
+            val p = kotlin.math.max(kotlin.math.abs(hpL), kotlin.math.abs(hpR))
+            if (p > maxPeak) maxPeak = p
+
             val mono = 0.5 * (hpL + hpR)
             if (kotlin.math.abs(mono) > 0.014) {
                 activeEnergy += mono * mono
@@ -485,13 +501,15 @@ object MediaCodecVideoAssembler {
             }
         }
 
-        val targetRms = 0.158 // ~ -16 dBFS broadcast speech level
-        val gain = if (activeCount > (TARGET_SAMPLE_RATE / 10)) {
+        val targetRms = 0.112 // ~ -19 dBFS clean spoken headroom
+        val rawGain = if (activeCount > (TARGET_SAMPLE_RATE / 10)) {
             val activeRms = kotlin.math.sqrt(activeEnergy / activeCount).coerceAtLeast(0.008)
-            (targetRms / activeRms).coerceIn(0.65, 2.35)
+            (targetRms / activeRms).coerceIn(0.60, 1.85)
         } else {
             1.0
         }
+        // Strictly cap gain so the loudest spoken plosive stays <= 0.78 (-2.1 dBFS): zero clipping
+        val gain = minOf(rawGain, 0.78 / maxPeak)
 
         val fadeInFrames = minOf(numFrames / 4, (0.010 * TARGET_SAMPLE_RATE).roundToInt())
         val fadeOutFrames = minOf(numFrames / 4, (0.014 * TARGET_SAMPLE_RATE).roundToInt())
@@ -505,10 +523,10 @@ object MediaCodecVideoAssembler {
                 val rem = (numFrames - 1 - i).coerceAtLeast(0)
                 env *= 0.5 * (1.0 - kotlin.math.cos(Math.PI * rem / fadeOutFrames))
             }
-            val sL = kotlin.math.tanh(lArr[i] * gain * env * 1.05) * 30800.0
-            val sR = kotlin.math.tanh(rArr[i] * gain * env * 1.05) * 30800.0
-            bb.putShort(i * 4, sL.roundToInt().coerceIn(-32768, 32767).toShort())
-            bb.putShort(i * 4 + 2, sR.roundToInt().coerceIn(-32768, 32767).toShort())
+            val sL = (lArr[i] * gain * env * 32767.0).roundToInt().coerceIn(-32768, 32767)
+            val sR = (rArr[i] * gain * env * 32767.0).roundToInt().coerceIn(-32768, 32767)
+            bb.putShort(i * 4, sL.toShort())
+            bb.putShort(i * 4 + 2, sR.toShort())
         }
         return stereo
     }

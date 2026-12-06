@@ -463,6 +463,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun copyTextToClipboard(label: String, text: String) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText(label.ifBlank { "Conveyor Belt" }, text))
+        }
+
+        @JavascriptInterface
         fun parseImportedJson(rawJson: String): String {
             return try {
                 val plan = PresentationPlan.parseJson(rawJson)

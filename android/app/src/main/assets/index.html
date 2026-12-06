@@ -201,8 +201,10 @@
           <label><span>Background Music (Optional MP3)</span><span class="mono" id="bgm-lbl">None</span></label>
           <div class="row">
             <button type="button" class="btn btn-s btn-sm" id="btn-pick-bgm">Choose MP3</button>
+            <button type="button" class="btn btn-s btn-sm" id="btn-copy-bgm-prompt">Copy Music Prompt</button>
             <button type="button" class="btn btn-g btn-sm hidden" id="btn-clear-bgm">Clear</button>
           </div>
+          <div class="muted" style="font-size:11.5px;margin-top:5px;">Need a soundtrack? Tap <strong>Copy Music Prompt</strong> to copy the 5-min ambient IDM/cinematic generator script.</div>
         </div>
 
         <div class="field hidden" id="bgm-vol-wrap">
@@ -1214,7 +1216,21 @@
     $('btn-audition').disabled = true; $('btn-audition').textContent = '...';
     AndroidStudio.auditionVoice($('voice-sel').value || 'default', ($('set-key') && $('set-key').value) || '');
   };
+  const FLOW_MUSIC_PROMPT =
+    'Cinematic minimalist ambient electronic and IDM. Thoughtful and tense, precisely timed to a 5-minute presentation arc. Deep sub-bass drones, warm slow-swelling analog synth pads, clean muted electric guitar, and an 8th-note synth arpeggiator. Soft transients only, scooped mid-range (1kHz-4kHz), no heavy drums, and no sharp cymbals. 90 BPM. Instrumental only, no vocals.\n' +
+    '[0:00 - 2:30] Phase 1 (The Problem): Sparse, atmospheric, and slightly unresolved. Low drones and breathing pads build cognitive tension as the listener reflects on their struggles with communication. [2:30 - 3:30] Phase 2 (The Mechanism): Forward momentum. A clean, muted 8th-note arpeggiator enters, creating a hypnotic, rhythmic pulse of a system at work. Anticipation builds. [3:30 - 4:45] Phase 3 (The Epiphany): Triumphant, major-key release. Airy, soaring analog synth leads break open the tension into a wide, clear cinematic atmosphere to accompany the script\'s final reveal. [4:45 - 5:00] Outro (The Loop): Circular resolution winding back to the opening ambient texture for a seamless loop.';
+
   $('btn-pick-bgm').onclick = () => AndroidStudio.pickBackgroundMusic();
+  if ($('btn-copy-bgm-prompt')) {
+    $('btn-copy-bgm-prompt').onclick = () => {
+      if (window.AndroidStudio && AndroidStudio.copyTextToClipboard) {
+        AndroidStudio.copyTextToClipboard('Conveyor Belt Flow Music Prompt', FLOW_MUSIC_PROMPT);
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(FLOW_MUSIC_PROMPT).catch(() => {});
+      }
+      toast('Flow music prompt copied! Paste into your MP3 generator.');
+    };
+  }
   $('btn-clear-bgm').onclick = () => {
     AndroidStudio.clearBackgroundMusic();
     state.hasBgm = false;

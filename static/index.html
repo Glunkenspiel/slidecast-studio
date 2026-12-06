@@ -265,8 +265,9 @@
                   Background Music (Optional MP3)
                   <span class="mono-meta" id="bgm-status-label">None</span>
                 </label>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <input type="file" id="render-bgm-file" accept="audio/mpeg,.mp3" style="flex:1;" />
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input type="file" id="render-bgm-file" accept="audio/mpeg,.mp3" style="flex:1;min-width:160px;" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-bgm-prompt">Copy Music Prompt</button>
                   <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-clear-bgm">Clear</button>
                 </div>
                 <span class="field-hint">If the MP3 is longer than the video, it automatically fades out smoothly at the end.</span>

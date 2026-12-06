@@ -836,6 +836,10 @@
     });
   }
 
+  const FLOW_MUSIC_PROMPT =
+    'Cinematic minimalist ambient electronic and IDM. Thoughtful and tense, precisely timed to a 5-minute presentation arc. Deep sub-bass drones, warm slow-swelling analog synth pads, clean muted electric guitar, and an 8th-note synth arpeggiator. Soft transients only, scooped mid-range (1kHz-4kHz), no heavy drums, and no sharp cymbals. 90 BPM. Instrumental only, no vocals.\n' +
+    '[0:00 - 2:30] Phase 1 (The Problem): Sparse, atmospheric, and slightly unresolved. Low drones and breathing pads build cognitive tension as the listener reflects on their struggles with communication. [2:30 - 3:30] Phase 2 (The Mechanism): Forward momentum. A clean, muted 8th-note arpeggiator enters, creating a hypnotic, rhythmic pulse of a system at work. Anticipation builds. [3:30 - 4:45] Phase 3 (The Epiphany): Triumphant, major-key release. Airy, soaring analog synth leads break open the tension into a wide, clear cinematic atmosphere to accompany the script\'s final reveal. [4:45 - 5:00] Outro (The Loop): Circular resolution winding back to the opening ambient texture for a seamless loop.';
+
   if ($('btn-clear-bgm')) {
     $('btn-clear-bgm').addEventListener('click', () => {
       state.bgmId = null;
@@ -844,6 +848,28 @@
       if ($('bgm-analysis-info')) $('bgm-analysis-info').textContent = '';
       $('btn-clear-bgm').classList.add('hidden');
       $('bgm-volume-wrap').classList.add('hidden');
+    });
+  }
+
+  if ($('btn-copy-bgm-prompt')) {
+    $('btn-copy-bgm-prompt').addEventListener('click', async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(FLOW_MUSIC_PROMPT);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = FLOW_MUSIC_PROMPT;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showToast('Flow music prompt copied! Paste into your AI music generator to create an MP3.', 'success');
+      } catch (err) {
+        showToast('Could not access clipboard.', 'error');
+      }
     });
   }
 

@@ -245,6 +245,26 @@
                   <option value="none">None (No Splash / Start Immediately)</option>
                 </select>
               </div>
+
+              <div class="field">
+                <label for="render-bgm-file">
+                  Background Music (Optional MP3)
+                  <span class="mono-meta" id="bgm-status-label">None</span>
+                </label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input type="file" id="render-bgm-file" accept="audio/mpeg,.mp3" style="flex:1;" />
+                  <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-clear-bgm">Clear</button>
+                </div>
+                <span class="field-hint">If the MP3 is longer than the video, it automatically fades out smoothly at the end.</span>
+              </div>
+
+              <div class="field hidden" id="bgm-volume-wrap">
+                <label for="render-bgm-volume">
+                  Background Music Volume
+                  <span class="mono-meta" id="bgm-vol-val">16%</span>
+                </label>
+                <input type="range" id="render-bgm-volume" min="5" max="50" step="1" value="16" />
+              </div>
             </div>
 
             <div class="render-cta" style="display:flex;flex-direction:column;gap:10px;">

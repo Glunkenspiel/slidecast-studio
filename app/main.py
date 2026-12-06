@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -29,7 +29,7 @@ from app.schemas import (
     VoicePreviewRequest,
 )
 from app.slide_renderer import render_slide_html, render_slides_to_pngs
-from app.tts_service import VOICE_CATALOG, SlideAudioResult, synthesize_slide_audio
+from app.tts_service import VOICE_CATALOG, SlideAudioResult, probe_audio_duration, synthesize_slide_audio
 from app.video_assembler import assemble_video
 
 load_dotenv()
@@ -41,8 +41,9 @@ DECKS_DIR = WORKSPACE_DIR / "decks"
 RENDERS_DIR = WORKSPACE_DIR / "renders"
 PREVIEWS_DIR = WORKSPACE_DIR / "voice_previews"
 INTRO_DIR = WORKSPACE_DIR / "intro"
+BGM_DIR = WORKSPACE_DIR / "bgm"
 
-for _d in (DECKS_DIR, RENDERS_DIR, PREVIEWS_DIR, INTRO_DIR):
+for _d in (DECKS_DIR, RENDERS_DIR, PREVIEWS_DIR, INTRO_DIR, BGM_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
@@ -383,6 +384,13 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR, style=effective_style)
 
         # Step 3: Assemble final MP4 via FFmpeg (78% -> 100%)
+        bgm_path: Optional[Path] = None
+        if req.bgm_id:
+            safe_bgm = "".join(c for c in req.bgm_id if c.isalnum() or c in ("-", "_"))
+            candidate = BGM_DIR / f"{safe_bgm}.mp3"
+            if candidate.exists():
+                bgm_path = candidate
+
         job.log("Assembling final MP4 with FFmpeg crossfades and captions...", 80, "FFmpeg Mastering")
 
         def _on_ffmpeg_status(msg: str) -> None:
@@ -396,6 +404,8 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             burn_captions=req.burn_captions,
             crossfade_seconds=req.crossfade_seconds,
             intro_mp4=intro_mp4,
+            bgm_path=bgm_path,
+            bgm_volume=req.bgm_volume,
             on_status=_on_ffmpeg_status,
         )
 
@@ -410,6 +420,33 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
         job.status = "failed"
         job.error = str(exc)
         job.log(f"Render failed: {exc}", job.percent, "Failed")
+
+
+@app.post("/api/upload-bgm")
+async def api_upload_bgm(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Upload an MP3 file to use as background audio (auto-fades out at end if longer than video)."""
+    filename = file.filename or "background.mp3"
+    if not filename.lower().endswith(".mp3") and (file.content_type or "") not in ("audio/mpeg", "audio/mp3"):
+        raise HTTPException(status_code=400, detail="Please upload an .mp3 audio file.")
+
+    bgm_id = f"bgm_{uuid.uuid4().hex[:8]}"
+    dest = BGM_DIR / f"{bgm_id}.mp3"
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded MP3 file is empty.")
+    dest.write_bytes(data)
+
+    try:
+        dur = probe_audio_duration(dest)
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Invalid MP3 audio file: {exc}") from exc
+
+    return {
+        "bgm_id": bgm_id,
+        "filename": filename,
+        "duration_sec": round(dur, 1),
+    }
 
 
 @app.get("/api/intro-preview.mp4")

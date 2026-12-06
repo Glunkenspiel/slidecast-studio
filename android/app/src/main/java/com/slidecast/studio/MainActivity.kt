@@ -6,15 +6,18 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -35,9 +38,47 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ttsEngine: AndroidTtsEngine
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var latestMp4File: File? = null
+    private var selectedBgmFile: File? = null
+    private var selectedBgmName: String? = null
 
     private val prefs by lazy { getSharedPreferences("slidecast_prefs", Context.MODE_PRIVATE) }
     private val rendersDir by lazy { File(cacheDir, "renders").apply { mkdirs() } }
+    private val bgmDir by lazy { File(cacheDir, "bgm").apply { mkdirs() } }
+
+    private val bgmPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val displayName = resolveDisplayName(uri) ?: "background.mp3"
+                val dest = File(bgmDir, "selected_bgm.mp3")
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    dest.outputStream().use { out -> inp.copyTo(out) }
+                } ?: throw RuntimeException("Could not read selected audio file.")
+                selectedBgmFile = dest
+                selectedBgmName = displayName
+                emitJsEvent("bgm_selected", JSONObject().apply {
+                    put("ok", true)
+                    put("filename", displayName)
+                    put("size_kb", (dest.length() / 1024L).coerceAtLeast(1L))
+                })
+            } catch (t: Throwable) {
+                emitJsEvent("bgm_selected", JSONObject().apply {
+                    put("ok", false)
+                    put("error", t.message ?: "Failed to load background MP3.")
+                })
+            }
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -170,16 +211,36 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun pickBackgroundMusic() {
+            runOnUiThread {
+                bgmPickerLauncher.launch(arrayOf("audio/mpeg", "audio/*"))
+            }
+        }
+
+        @JavascriptInterface
+        fun clearBackgroundMusic() {
+            selectedBgmFile?.delete()
+            selectedBgmFile = null
+            selectedBgmName = null
+        }
+
+        @JavascriptInterface
         fun auditionVoice(voiceId: String) {
             val apiKey = prefs.getString("gemini_api_key", "") ?: ""
             scope.launch {
                 val sampleText = "Welcome to Conveyor Belt. Ideas in motion, narrated cleanly and naturally."
                 val outWav = File(rendersDir, "voice_audition.wav")
                 try {
-                    if (voiceId.startsWith("gemini:")) {
-                        GeminiClient.synthesizeSpeech(apiKey, voiceId, sampleText, outWav)
-                    } else {
-                        ttsEngine.synthesizeSlide(sampleText, voiceId, outWav)
+                    when {
+                        voiceId.startsWith("edge:") -> {
+                            EdgeTtsClient.synthesizeSpeech(voiceId, sampleText, outWav)
+                        }
+                        voiceId.startsWith("gemini:") -> {
+                            GeminiClient.synthesizeSpeech(apiKey, voiceId, sampleText, outWav)
+                        }
+                        else -> {
+                            ttsEngine.synthesizeSlide(sampleText, voiceId, outWav)
+                        }
                     }
                     emitJsEvent("audition_result", JSONObject().apply {
                         put("ok", true)
@@ -332,7 +393,8 @@ class MainActivity : AppCompatActivity() {
             slideTheme: String,
             burnCaptions: Boolean,
             crossfadeSec: Double,
-            splashStyle: String
+            splashStyle: String,
+            bgmVolume: Double
         ) {
             val apiKey = prefs.getString("gemini_api_key", "") ?: ""
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
@@ -355,8 +417,13 @@ class MainActivity : AppCompatActivity() {
                     val plan = PresentationPlan.parseJson(planJson)
                     val slides = plan.slides
                     val total = slides.size
+                    val useEdgeTts = voiceId.startsWith("edge:")
                     val useGeminiTts = voiceId.startsWith("gemini:")
-                    val ttsStageLabel = if (useGeminiTts) "Gemini Studio TTS" else "Google Neural TTS"
+                    val ttsStageLabel = when {
+                        useEdgeTts -> "Edge Neural TTS (Free)"
+                        useGeminiTts -> "Gemini Studio TTS"
+                        else -> "Google Neural TTS"
+                    }
 
                     // 1. Synthesize narration for all slides
                     progress(5, ttsStageLabel, "Synthesizing narration for $total slides...")
@@ -364,17 +431,28 @@ class MainActivity : AppCompatActivity() {
                     for ((idx, slide) in slides.withIndex()) {
                         val wavFile = File(workDir, "slide_${idx + 1}.wav")
                         val curPct = 5 + (idx * 34 / total)
-                        val clip = if (useGeminiTts && apiKey.isNotBlank()) {
-                            runCatching {
-                                GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile) { waitMsg ->
-                                    progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                        val clip = when {
+                            useEdgeTts -> {
+                                runCatching {
+                                    EdgeTtsClient.synthesizeSpeech(voiceId, slide.narrationScript, wavFile)
+                                }.getOrElse {
+                                    progress(curPct, "Google Neural Fallback", "Slide ${idx + 1}/$total: Edge TTS offline — falling back to Google Neural TTS...")
+                                    ttsEngine.synthesizeSlide(slide.narrationScript, "default", wavFile)
                                 }
-                            }.getOrElse {
-                                progress(curPct, "Free Neural TTS Fallback", "Slide ${idx + 1}/$total: Quota/key low — falling back to free Google Neural TTS...")
-                                ttsEngine.synthesizeSlide(slide.narrationScript, "default", wavFile)
                             }
-                        } else {
-                            ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
+                            useGeminiTts && apiKey.isNotBlank() -> {
+                                runCatching {
+                                    GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile) { waitMsg ->
+                                        progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                                    }
+                                }.getOrElse {
+                                    progress(curPct, "Free Neural TTS Fallback", "Slide ${idx + 1}/$total: Quota/key low — falling back to free Google Neural TTS...")
+                                    ttsEngine.synthesizeSlide(slide.narrationScript, "default", wavFile)
+                                }
+                            }
+                            else -> {
+                                ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
+                            }
                         }
                         slideAudioClips.add(clip)
                         val pct = 5 + ((idx + 1) * 34 / total)
@@ -391,7 +469,9 @@ class MainActivity : AppCompatActivity() {
                         outputMp4 = outMp4,
                         burnCaptions = burnCaptions,
                         crossfadeSec = crossfadeSec,
-                        splashStyle = cleanSplash
+                        splashStyle = cleanSplash,
+                        bgmFile = selectedBgmFile,
+                        bgmVolume = bgmVolume.toFloat().coerceIn(0f, 1f)
                     ) { pct, msg ->
                         progress(pct, "MediaCodec Mastering", msg)
                     }

@@ -72,6 +72,8 @@ class RenderRequest(BaseModel):
     crossfade_seconds: float = Field(default=0.45, ge=0.0, le=1.5)
     include_intro: bool = Field(default=True)
     splash_style: SplashStyle = Field(default="edison")
+    bgm_id: Optional[str] = Field(default=None, description="Optional uploaded background MP3 ID")
+    bgm_volume: float = Field(default=0.16, ge=0.0, le=1.0, description="Background music mix level (0.0 - 1.0)")
 
 
 class VoicePreviewRequest(BaseModel):

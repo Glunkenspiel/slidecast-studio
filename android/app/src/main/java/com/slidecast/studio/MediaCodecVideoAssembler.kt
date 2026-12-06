@@ -98,6 +98,8 @@ object MediaCodecVideoAssembler {
         burnCaptions: Boolean,
         crossfadeSec: Double,
         splashStyle: String = IntroSplashGenerator.DEFAULT_STYLE,
+        bgmFile: File? = null,
+        bgmVolume: Float = 0.16f,
         onProgress: (Int, String) -> Unit
     ): Double = withContext(Dispatchers.Default) {
         require(slides.isNotEmpty() && slides.size == audioClips.size) {
@@ -147,14 +149,31 @@ object MediaCodecVideoAssembler {
         }
         val totalDurationSec = cursor
 
+        // 1b. Mix optional background MP3 (automatically fades out at the end if longer than the video)
+        val effectivePcmFile = if (bgmFile != null && bgmFile.exists() && bgmVolume > 0.005f) {
+            onProgress(48, "Mixing background MP3 (${(bgmVolume * 100).roundToInt()}% vol)...")
+            val mixedFile = File(workDir, "full_pcm_mixed.raw")
+            mixBackgroundMp3IntoPcm(
+                narrationPcmFile = rawPcmFile,
+                bgmFile = bgmFile,
+                bgmVolume = bgmVolume.coerceIn(0f, 1f),
+                totalDurationSec = totalDurationSec,
+                outMixedPcmFile = mixedFile
+            )
+            rawPcmFile.delete()
+            mixedFile
+        } else {
+            rawPcmFile
+        }
+
         // 2. Encode AAC audio track from disk-backed PCM to temp file
         onProgress(52, "Encoding AAC narration (${slides.size} slides, ${"%.1f".format(totalDurationSec)}s)...")
         val tempAudio = File(workDir, "audio_only.m4a")
-        encodeAacAudioFromFile(rawPcmFile, TARGET_SAMPLE_RATE, TARGET_CHANNELS, tempAudio) { ratio ->
+        encodeAacAudioFromFile(effectivePcmFile, TARGET_SAMPLE_RATE, TARGET_CHANNELS, tempAudio) { ratio ->
             val pct = 52 + (ratio * 10).roundToInt()
             onProgress(pct.coerceIn(52, 62), "Encoding AAC narration (${(ratio * 100).roundToInt()}%)...")
         }
-        rawPcmFile.delete()
+        effectivePcmFile.delete()
 
         // 3. Encode 1920x1080 H.264 video track with native 1080p Canvas slides, crossfades & captions
         onProgress(64, "Encoding 1080p H.264 video across ${slides.size} slides (${"%.1f".format(totalDurationSec)}s)...")
@@ -194,6 +213,72 @@ object MediaCodecVideoAssembler {
         onProgress(99, muxSummary)
 
         totalDurationSec
+    }
+
+    /**
+     * Decodes an uploaded MP3/audio file natively via MediaCodec, resamples to 44.1kHz stereo,
+     * and mixes it under the narration track. If the MP3 is longer than the video, it smoothly
+     * fades out over the final 2.5 seconds.
+     */
+    private fun mixBackgroundMp3IntoPcm(
+        narrationPcmFile: File,
+        bgmFile: File,
+        bgmVolume: Float,
+        totalDurationSec: Double,
+        outMixedPcmFile: File
+    ) {
+        val decoded = EdgeTtsClient.decodeAudioFileToPcm(bgmFile, maxDecodeSec = totalDurationSec + 0.5)
+        val bgmStereo = resampleToTargetStereo(decoded.pcmBytes, decoded.sampleRate, decoded.channels)
+        val bgmFrames = bgmStereo.size / 4
+        val bgmBuf = ByteBuffer.wrap(bgmStereo).order(ByteOrder.LITTLE_ENDIAN)
+
+        val totalVideoFrames = (totalDurationSec * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
+        val fadeInFrames = (minOf(0.6, totalDurationSec * 0.1) * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
+        val shouldFadeOut = decoded.sourceFullDurationSec > totalDurationSec || bgmFrames > totalVideoFrames
+        val fadeOutFrames = if (shouldFadeOut) {
+            (minOf(2.5, maxOf(0.5, totalDurationSec * 0.22)) * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
+        } else {
+            0
+        }
+        val fadeOutStartFrame = (totalVideoFrames - fadeOutFrames).coerceAtLeast(0)
+
+        val chunkBytes = ByteArray(16384)
+        var frameIdx = 0
+
+        narrationPcmFile.inputStream().buffered().use { inp ->
+            outMixedPcmFile.outputStream().buffered().use { out ->
+                while (true) {
+                    val read = inp.read(chunkBytes)
+                    if (read <= 0) break
+                    val validBytes = read - (read % 4)
+                    val bb = ByteBuffer.wrap(chunkBytes, 0, validBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    var pos = 0
+                    while (pos < validBytes) {
+                        var l = bb.getShort(pos).toInt()
+                        var r = bb.getShort(pos + 2).toInt()
+                        if (frameIdx < bgmFrames) {
+                            var gain = bgmVolume.toDouble()
+                            if (frameIdx < fadeInFrames) {
+                                gain *= frameIdx.toDouble() / fadeInFrames.toDouble()
+                            }
+                            if (shouldFadeOut && frameIdx >= fadeOutStartFrame) {
+                                val rem = (totalVideoFrames - frameIdx).coerceAtLeast(0)
+                                gain *= rem.toDouble() / fadeOutFrames.toDouble()
+                            }
+                            val bl = bgmBuf.getShort(frameIdx * 4).toInt()
+                            val br = bgmBuf.getShort(frameIdx * 4 + 2).toInt()
+                            l = (l + (bl * gain).roundToInt()).coerceIn(-32768, 32767)
+                            r = (r + (br * gain).roundToInt()).coerceIn(-32768, 32767)
+                            bb.putShort(pos, l.toShort())
+                            bb.putShort(pos + 2, r.toShort())
+                        }
+                        pos += 4
+                        frameIdx++
+                    }
+                    out.write(chunkBytes, 0, validBytes)
+                }
+            }
+        }
     }
 
     /** Linearly resample 16-bit PCM (mono or stereo, any sample rate) to 44100 Hz Stereo. */

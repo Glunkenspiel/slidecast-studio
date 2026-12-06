@@ -32,6 +32,8 @@
     slideTheme: 'obsidian',
     plan: null, // { deck_title, slides: [...] }
     splashStyle: localStorage.getItem('slidecast_splash_style') || 'edison',
+    bgmId: null,
+    bgmVolume: 0.16,
     apiKey: localStorage.getItem('slidecast_gemini_key') || '',
     model: localStorage.getItem('slidecast_gemini_model') || 'gemini-1.5-pro',
     eventSource: null,
@@ -671,6 +673,49 @@
     $('crossfade-val').textContent = `${Number(e.target.value).toFixed(2)}s`;
   });
 
+  if ($('render-bgm-volume')) {
+    $('render-bgm-volume').addEventListener('input', (e) => {
+      const pct = Number(e.target.value);
+      state.bgmVolume = pct / 100;
+      $('bgm-vol-val').textContent = `${pct}%`;
+    });
+  }
+
+  if ($('render-bgm-file')) {
+    $('render-bgm-file').addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      $('bgm-status-label').textContent = 'Uploading...';
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/upload-bgm', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Upload failed.');
+        state.bgmId = data.bgm_id;
+        $('bgm-status-label').textContent = `${data.filename} (${formatSeconds(data.duration_sec)})`;
+        $('btn-clear-bgm').classList.remove('hidden');
+        $('bgm-volume-wrap').classList.remove('hidden');
+        showToast(`Background MP3 ready (${formatSeconds(data.duration_sec)})!`, 'success');
+      } catch (err) {
+        state.bgmId = null;
+        $('render-bgm-file').value = '';
+        $('bgm-status-label').textContent = 'None';
+        showToast(err.message, 'error');
+      }
+    });
+  }
+
+  if ($('btn-clear-bgm')) {
+    $('btn-clear-bgm').addEventListener('click', () => {
+      state.bgmId = null;
+      $('render-bgm-file').value = '';
+      $('bgm-status-label').textContent = 'None';
+      $('btn-clear-bgm').classList.add('hidden');
+      $('bgm-volume-wrap').classList.add('hidden');
+    });
+  }
+
   $('btn-render-video').addEventListener('click', async () => {
     if (!state.plan) return;
     if (state.eventSource) {
@@ -704,6 +749,8 @@
           crossfade_seconds: Number($('render-crossfade').value),
           include_intro: chosenSplash !== 'none',
           splash_style: chosenSplash,
+          bgm_id: state.bgmId,
+          bgm_volume: state.bgmVolume,
         }),
       });
       const data = await res.json();

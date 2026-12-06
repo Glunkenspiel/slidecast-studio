@@ -6,7 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Callable, Optional
 
-from app.tts_service import SlideAudioResult, write_combined_srt
+from app.tts_service import SlideAudioResult, probe_audio_duration, write_combined_srt
 
 
 PADDING_TAIL_SEC = 0.55
@@ -38,9 +38,11 @@ async def assemble_video(
     burn_captions: bool = True,
     crossfade_seconds: float = 0.45,
     intro_mp4: Optional[Path] = None,
+    bgm_path: Optional[Path] = None,
+    bgm_volume: float = 0.16,
     on_status: Optional[Callable[[str], None]] = None,
 ) -> Path:
-    """Assemble PNG slides, MP3 narration clips, crossfades, burned-in captions, and optional Conveyor Belt intro into an MP4."""
+    """Assemble PNG slides, MP3 narration clips, crossfades, burned-in captions, optional intro, and optional background MP3 with end fade-out."""
     if not slide_pngs or len(slide_pngs) != len(audio_results):
         raise ValueError("slide_pngs and audio_results must be non-empty and equal length.")
 
@@ -153,7 +155,10 @@ async def assemble_video(
     audio_input_idx = num_slides
     video_inputs.extend(["-i", str(combined_audio.resolve())])
 
-    slides_mp4 = work_dir / "slides_body.mp4" if intro_mp4 else output_mp4
+    has_bgm = bool(bgm_path and bgm_path.exists() and bgm_volume > 0.001)
+    has_intro = bool(intro_mp4 and intro_mp4.exists())
+
+    slides_mp4 = work_dir / "slides_body.mp4" if (has_intro or has_bgm) else output_mp4
 
     await _run_ffmpeg(
         [
@@ -183,9 +188,11 @@ async def assemble_video(
     )
 
     # 4. Prepend Conveyor Belt intro splash + jingle if requested
-    if intro_mp4 and intro_mp4.exists():
+    current_mp4 = slides_mp4
+    if has_intro and intro_mp4 is not None:
         if on_status:
             on_status("Prepending Conveyor Belt intro splash & jingle...")
+        pre_bgm_mp4 = work_dir / "with_intro.mp4" if has_bgm else output_mp4
         await _run_ffmpeg(
             [
                 "-i", str(intro_mp4.resolve()),
@@ -202,6 +209,56 @@ async def assemble_video(
                 "-preset", "veryfast",
                 "-crf", "20",
                 "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-movflags", "+faststart",
+                str(pre_bgm_mp4.resolve()),
+            ],
+            cwd=work_dir,
+        )
+        current_mp4 = pre_bgm_mp4
+
+    # 5. Mix optional background MP3 track (fades out cleanly at end if longer than the video)
+    if has_bgm and bgm_path is not None:
+        video_dur = probe_audio_duration(current_mp4)
+        bgm_dur = probe_audio_duration(bgm_path)
+        vol = max(0.0, min(1.0, float(bgm_volume)))
+        fade_in = min(0.6, video_dur * 0.1)
+
+        if bgm_dur > video_dur:
+            fade_out = min(2.5, max(0.5, video_dur * 0.22))
+            fade_start = max(0.0, video_dur - fade_out)
+            if on_status:
+                on_status(
+                    f"Mixing background MP3 ({int(round(vol * 100))}% vol) with {fade_out:.1f}s end fade-out..."
+                )
+            bgm_filter = (
+                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"atrim=0:{video_dur:.4f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={fade_in:.4f},"
+                f"afade=t=out:st={fade_start:.4f}:d={fade_out:.4f},"
+                f"volume={vol:.4f}[bgm]"
+            )
+        else:
+            if on_status:
+                on_status(f"Mixing background MP3 ({int(round(vol * 100))}% vol)...")
+            bgm_filter = (
+                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"afade=t=in:st=0:d={fade_in:.4f},"
+                f"volume={vol:.4f},apad=whole_dur={video_dur:.4f}[bgm]"
+            )
+
+        await _run_ffmpeg(
+            [
+                "-i", str(current_mp4.resolve()),
+                "-i", str(bgm_path.resolve()),
+                "-filter_complex",
+                f"[0:a]aresample=48000,aformat=channel_layouts=stereo[main_a];"
+                f"{bgm_filter};"
+                f"[main_a][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mixed_a]",
+                "-map", "0:v",
+                "-map", "[mixed_a]",
+                "-c:v", "copy",
                 "-c:a", "aac",
                 "-b:a", "192k",
                 "-movflags", "+faststart",

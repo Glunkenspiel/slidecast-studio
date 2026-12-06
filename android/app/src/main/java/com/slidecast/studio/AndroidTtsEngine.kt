@@ -203,7 +203,15 @@ class AndroidTtsEngine(context: Context) {
         val ok = ready.await()
         val arr = JSONArray()
 
-        // 1. Gemini Studio AI Neural voices (uses GEMINI_API_KEY)
+        // 1. Free Microsoft Edge Neural voices (native Kotlin WebSocket, zero API key!)
+        for ((id, label) in EdgeTtsClient.EDGE_VOICES) {
+            arr.put(JSONObject().apply {
+                put("id", id)
+                put("label", "★ $label")
+            })
+        }
+
+        // 2. Gemini Studio AI Neural voices (uses GEMINI_API_KEY)
         for ((id, label) in GEMINI_VOICES) {
             arr.put(JSONObject().apply {
                 put("id", id)
@@ -230,8 +238,8 @@ class AndroidTtsEngine(context: Context) {
             put("label", "System Default Voice")
         })
 
-        // Default to free Google HD WaveNet / Device Neural voice to save Gemini TTS tokens during drafting
-        val recommended = bestAndroidVoiceId
+        // Default to free Edge Neural Christopher (auto-falls back to free Google Neural if offline)
+        val recommended = "edge:en-US-ChristopherNeural"
         return JSONObject().apply {
             put("voices", arr)
             put("recommended", recommended)

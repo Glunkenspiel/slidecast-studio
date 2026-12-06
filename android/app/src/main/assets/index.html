@@ -151,7 +151,7 @@
         <h2 id="r-title">Ready to Render On Device</h2>
         <p class="sub" id="r-summary">Gemini Studio / Google HD WaveNet TTS + Native 1080p Slides + Hardware MediaCodec H.264/AAC.</p>
         <div class="field">
-          <label>Narrator Voice (Gemini Studio AI or Google HD WaveNet)</label>
+          <label>Narrator Voice (Free Edge Neural, Gemini Studio AI, or Google HD)</label>
           <div class="row" style="align-items:center;">
             <select id="voice-sel" style="flex:2.2;"></select>
             <button type="button" class="btn btn-s btn-sm" id="btn-audition" style="flex:0.8;padding:10px 8px;">Audition</button>
@@ -168,6 +168,19 @@
             <option value="falling_bulb">Parody Gag: Falling &amp; Cracking Bulb (3.6s)</option>
             <option value="none">None (No Splash / Start Immediately)</option>
           </select>
+        </div>
+
+        <div class="field">
+          <label><span>Background Music (Optional MP3)</span><span class="mono" id="bgm-lbl">None</span></label>
+          <div class="row">
+            <button type="button" class="btn btn-s btn-sm" id="btn-pick-bgm">Choose MP3</button>
+            <button type="button" class="btn btn-g btn-sm hidden" id="btn-clear-bgm">Clear</button>
+          </div>
+        </div>
+
+        <div class="field hidden" id="bgm-vol-wrap">
+          <label><span>Background Music Volume</span><span class="mono" id="bgm-vol-lbl">16%</span></label>
+          <input type="range" id="in-bgm-vol" min="5" max="50" step="1" value="16" style="width:100%;accent-color:var(--accent);" />
         </div>
 
         <div class="field">
@@ -658,6 +671,15 @@
       } else {
         toast(d.error || 'Audition failed.');
       }
+    } else if (ev.type === 'bgm_selected') {
+      if (d.ok) {
+        $('bgm-lbl').textContent = `${d.filename} (${d.size_kb} KB)`;
+        $('btn-clear-bgm').classList.remove('hidden');
+        $('bgm-vol-wrap').classList.remove('hidden');
+        toast(`Background MP3 attached: ${d.filename}`);
+      } else {
+        toast(d.error || 'Could not load MP3.');
+      }
     } else if (ev.type === 'generate_result') {
       $('btn-gen').disabled = false; $('btn-gen').textContent = 'Generate with Gemini API';
       if (d.ok) { state.plan = d.plan; setStage(2); toast(`Generated ${d.plan.slides.length} epiphany slides!`); }
@@ -898,17 +920,26 @@
     $('btn-audition').disabled = true; $('btn-audition').textContent = '...';
     AndroidStudio.auditionVoice($('voice-sel').value || 'default');
   };
+  $('btn-pick-bgm').onclick = () => AndroidStudio.pickBackgroundMusic();
+  $('btn-clear-bgm').onclick = () => {
+    AndroidStudio.clearBackgroundMusic();
+    $('bgm-lbl').textContent = 'None';
+    $('btn-clear-bgm').classList.add('hidden');
+    $('bgm-vol-wrap').classList.add('hidden');
+  };
+  $('in-bgm-vol').oninput = () => { $('bgm-vol-lbl').textContent = `${$('in-bgm-vol').value}%`; };
   $('btn-render').onclick = () => {
     state.logs = [];
     $('prog-wrap').classList.remove('hidden');
     $('btn-render').disabled = true; $('btn-render').textContent = 'Rendering On Device...';
     AndroidStudio.startOnDeviceRender(
       JSON.stringify(state.plan),
-      $('voice-sel').value || 'default',
+      $('voice-sel').value || 'edge:en-US-ChristopherNeural',
       state.theme,
       $('in-caps').checked,
       Number($('in-xf').value),
-      $('splash-sel').value || 'edison'
+      $('splash-sel').value || 'edison',
+      Number($('in-bgm-vol').value) / 100
     );
   };
   $('btn-preview-intro').onclick = () => {

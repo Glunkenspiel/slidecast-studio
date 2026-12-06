@@ -1554,21 +1554,30 @@ object IntroSplashGenerator {
         val clean = normalizeAhaSfxStyle(style)
         if (clean == "off") return ByteArray(0)
 
-        val durSec = 1.35
+        val durSec = 0.95
         val numSamples = (durSec * sampleRate).roundToInt()
         val left = DoubleArray(numSamples)
         val right = DoubleArray(numSamples)
 
-        fun addTone(startSec: Double, freq: Double, amp: Double, decay: Double, pan: Double = 0.0) {
+        fun addSoftNote(
+            startSec: Double,
+            freq: Double,
+            amp: Double,
+            decay: Double,
+            attackSec: Double = 0.018,
+            pan: Double = 0.0
+        ) {
             val i0 = (startSec * sampleRate).roundToInt().coerceAtLeast(0)
-            val lGain = 1.0 - kotlin.math.max(0.0, pan) * 0.25
-            val rGain = 1.0 + min(0.0, pan) * 0.25
+            val lGain = 1.0 - kotlin.math.max(0.0, pan) * 0.22
+            val rGain = 1.0 + min(0.0, pan) * 0.22
             for (i in i0 until numSamples) {
                 val dt = (i - i0).toDouble() / sampleRate
-                val attack = min(1.0, dt / 0.005)
+                // Smooth half-cosine attack prevents any sharp click or transient harshness
+                val attack = if (dt < attackSec) 0.5 * (1.0 - cos(PI * dt / attackSec)) else 1.0
                 val env = attack * exp(-dt * decay) * amp
-                if (dt > 0.02 && env < 0.0004) break
-                val sig = sin(2.0 * PI * freq * dt)
+                if (dt > attackSec + 0.02 && env < 0.0003) break
+                // Pure warm fundamental + tiny second harmonic felt warmth (zero harsh 3kHz+ buzz)
+                val sig = sin(2.0 * PI * freq * dt) + 0.10 * sin(2.0 * PI * freq * 2.0 * dt) * exp(-dt * 6.0)
                 left[i] += sig * env * lGain
                 right[i] += sig * env * rGain
             }
@@ -1576,48 +1585,40 @@ object IntroSplashGenerator {
 
         when (clean) {
             "bulb_ding" -> {
-                // Audible warm tungsten switch-on spark + bright resonant lightbulb glass ding
-                val rng = java.util.Random(42L)
-                var prev = 0.0
-                val sparkLen = (0.065 * sampleRate).roundToInt()
-                for (i in 0 until min(numSamples, sparkLen)) {
-                    val dt = i.toDouble() / sampleRate
-                    val n = rng.nextDouble() * 2.0 - 1.0
-                    val hp = n - prev
-                    prev = n
-                    val snap = (hp * 0.42 + sin(2.0 * PI * 2150.0 * dt) * 0.45 + sin(2.0 * PI * 4300.0 * dt) * 0.22) *
-                        exp(-dt * 68.0) * 0.36
-                    left[i] += snap * 0.95
-                    right[i] += snap * 1.05
+                // Soft velvet pitch-lift swell -> warm gentle crystal bell (lightbulb bloom, zero static snap)
+                val swellEnd = min(numSamples, (0.085 * sampleRate).roundToInt())
+                var phase = 0.0
+                for (i in 0 until swellEnd) {
+                    val u = i.toDouble() / maxOf(1, swellEnd)
+                    val f = 340.0 + 320.0 * u * u
+                    phase += 2.0 * PI * f / sampleRate
+                    val env = sin(PI * u) * 0.16
+                    left[i] += sin(phase) * env
+                    right[i] += sin(phase) * env
                 }
-                addTone(0.045, 880.00, 0.52, 2.8, -0.05)   // A5 warm fundamental
-                addTone(0.045, 1318.51, 0.44, 3.2, 0.06)   // E6 crisp fifth shimmer
-                addTone(0.045, 1760.00, 0.34, 4.1, 0.0)    // A6 resonant octave
-                addTone(0.045, 2637.02, 0.16, 7.5, 0.04)   // E7 glass strike partial
+                addSoftNote(0.055, 523.25, 0.50, 4.4, 0.020, -0.05)  // C5 warm core
+                addSoftNote(0.055, 783.99, 0.26, 5.8, 0.022, 0.06)   // G5 soft fifth glow
             }
             "warm_ding" -> {
-                // Focused studio brass bell ding
-                addTone(0.0, 659.25, 0.48, 2.6, -0.04)     // E5 warmth
-                addTone(0.0, 1318.51, 0.54, 3.1, 0.04)     // E6 clarity
-                addTone(0.0, 1975.53, 0.26, 4.8, 0.0)      // B6 harmonic ring
-                addTone(0.0, 2637.02, 0.12, 8.0, 0.0)      // E7 strike attack
+                // Single soft felt-mallet tap (warm wooden/amber bell)
+                addSoftNote(0.0, 392.00, 0.42, 4.2, 0.020, -0.04)    // G4 warm body
+                addSoftNote(0.0, 587.33, 0.36, 4.8, 0.020, 0.04)     // D5 gentle center
+                addSoftNote(0.0, 880.00, 0.12, 6.8, 0.022, 0.0)      // A5 soft halo
             }
             else -> {
-                // Soft Crystal Chime (arpeggiated G5 -> D6 -> G6 bloom with warm octave sustain)
-                addTone(0.000, 783.99, 0.44, 2.8, -0.10)   // G5
-                addTone(0.065, 1174.66, 0.48, 3.0, 0.05)   // D6
-                addTone(0.115, 1567.98, 0.40, 3.4, 0.12)   // G6 sparkle
-                addTone(0.115, 2349.32, 0.14, 5.2, -0.06)  // D7 air shimmer
+                // Soft Android-style 2-note gentle nudge (warm D5 -> G5 marimba drop)
+                addSoftNote(0.000, 587.33, 0.44, 5.2, 0.018, -0.08)  // D5 gentle nudge
+                addSoftNote(0.105, 783.99, 0.50, 4.5, 0.020, 0.08)   // G5 soft lift
             }
         }
 
-        // Peak-normalize cleanly to 1.05 pre-tanh (~0.78 / -2.1 dBFS output peak) so cues ring clearly
+        // Master to polite notification level (~0.39 pre-tanh ≈ -8.5 dBFS): clear, soft, never abrasive
         var peak = 0.01
         for (i in 0 until numSamples) {
             val m = kotlin.math.max(abs(left[i]), abs(right[i]))
             if (m > peak) peak = m
         }
-        val gain = 1.05 / peak
+        val gain = 0.39 / peak
         for (i in 0 until numSamples) {
             left[i] *= gain
             right[i] *= gain

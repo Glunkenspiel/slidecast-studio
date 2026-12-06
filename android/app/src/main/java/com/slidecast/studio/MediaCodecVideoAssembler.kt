@@ -308,8 +308,8 @@ object MediaCodecVideoAssembler {
                             }
                         }
                         if (addL != 0 || addR != 0) {
-                            // Lightly duck underlying tail during chime attack so Epiphany SFX stands out cleanly
-                            val duck = if (minOff < (0.45 * TARGET_SAMPLE_RATE)) 0.76 else 1.0
+                            // Subtle 10% dip lets soft notification nudge stay audible without breaking flow
+                            val duck = if (minOff < (0.35 * TARGET_SAMPLE_RATE)) 0.90 else 1.0
                             val sumL = bb.getShort(pos).toDouble() * duck + addL.toDouble()
                             val sumR = bb.getShort(pos + 2).toDouble() * duck + addR.toDouble()
                             val l = (kotlin.math.tanh(sumL / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)

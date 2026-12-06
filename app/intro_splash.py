@@ -586,56 +586,56 @@ def synthesize_aha_sfx_wav(output_wav: Path, style: str = "chime", sample_rate: 
     if clean == "off":
         return None
 
-    dur_sec = 1.35
+    dur_sec = 0.95
     n = int(round(dur_sec * sample_rate))
     left = [0.0] * n
     right = [0.0] * n
 
-    def add_tone(start_s: float, freq: float, amp: float, decay: float, pan: float = 0.0) -> None:
+    def add_soft_note(
+        start_s: float,
+        freq: float,
+        amp: float,
+        decay: float,
+        attack_s: float = 0.018,
+        pan: float = 0.0,
+    ) -> None:
         i0 = max(0, int(round(start_s * sample_rate)))
-        lg = 1.0 - max(0.0, pan) * 0.25
-        rg = 1.0 + min(0.0, pan) * 0.25
+        lg = 1.0 - max(0.0, pan) * 0.22
+        rg = 1.0 + min(0.0, pan) * 0.22
         for i in range(i0, n):
             dt = (i - i0) / sample_rate
-            env = min(1.0, dt / 0.005) * math.exp(-dt * decay) * amp
-            if dt > 0.02 and env < 0.0004:
+            attack = 0.5 * (1.0 - math.cos(math.pi * dt / attack_s)) if dt < attack_s else 1.0
+            env = attack * math.exp(-dt * decay) * amp
+            if dt > attack_s + 0.02 and env < 0.0003:
                 break
-            sig = math.sin(2.0 * math.pi * freq * dt)
+            sig = math.sin(2.0 * math.pi * freq * dt) + 0.10 * math.sin(2.0 * math.pi * freq * 2.0 * dt) * math.exp(-dt * 6.0)
             left[i] += sig * env * lg
             right[i] += sig * env * rg
 
     if clean == "bulb_ding":
-        rng = random.Random(42)
-        prev = 0.0
-        for i in range(min(n, int(0.065 * sample_rate))):
-            dt = i / sample_rate
-            r_val = rng.uniform(-1.0, 1.0)
-            hp = r_val - prev
-            prev = r_val
-            snap = (
-                hp * 0.42 + math.sin(2.0 * math.pi * 2150.0 * dt) * 0.45 + math.sin(2.0 * math.pi * 4300.0 * dt) * 0.22
-            ) * math.exp(-dt * 68.0) * 0.36
-            left[i] += snap * 0.95
-            right[i] += snap * 1.05
-        add_tone(0.045, 880.0, 0.52, 2.8, -0.05)
-        add_tone(0.045, 1318.51, 0.44, 3.2, 0.06)
-        add_tone(0.045, 1760.0, 0.34, 4.1, 0.0)
-        add_tone(0.045, 2637.02, 0.16, 7.5, 0.04)
+        swell_end = min(n, int(0.085 * sample_rate))
+        phase = 0.0
+        for i in range(swell_end):
+            u = i / max(1, swell_end)
+            f = 340.0 + 320.0 * u * u
+            phase += 2.0 * math.pi * f / sample_rate
+            env = math.sin(math.pi * u) * 0.16
+            left[i] += math.sin(phase) * env
+            right[i] += math.sin(phase) * env
+        add_soft_note(0.055, 523.25, 0.50, 4.4, 0.020, -0.05)
+        add_soft_note(0.055, 783.99, 0.26, 5.8, 0.022, 0.06)
     elif clean == "warm_ding":
-        add_tone(0.0, 659.25, 0.48, 2.6, -0.04)
-        add_tone(0.0, 1318.51, 0.54, 3.1, 0.04)
-        add_tone(0.0, 1975.53, 0.26, 4.8, 0.0)
-        add_tone(0.0, 2637.02, 0.12, 8.0, 0.0)
+        add_soft_note(0.0, 392.00, 0.42, 4.2, 0.020, -0.04)
+        add_soft_note(0.0, 587.33, 0.36, 4.8, 0.020, 0.04)
+        add_soft_note(0.0, 880.00, 0.12, 6.8, 0.022, 0.0)
     else:
-        add_tone(0.0, 783.99, 0.44, 2.8, -0.10)
-        add_tone(0.065, 1174.66, 0.48, 3.0, 0.05)
-        add_tone(0.115, 1567.98, 0.40, 3.4, 0.12)
-        add_tone(0.115, 2349.32, 0.14, 5.2, -0.06)
+        add_soft_note(0.000, 587.33, 0.44, 5.2, 0.018, -0.08)
+        add_soft_note(0.105, 783.99, 0.50, 4.5, 0.020, 0.08)
 
     peak = 0.01
     for l_val, r_val in zip(left, right):
         peak = max(peak, abs(l_val), abs(r_val))
-    norm_gain = 1.05 / peak
+    norm_gain = 0.39 / peak
 
     output_wav.parent.mkdir(parents=True, exist_ok=True)
     fade_samples = min(n, int(0.14 * sample_rate))

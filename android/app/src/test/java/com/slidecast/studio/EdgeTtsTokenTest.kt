@@ -88,7 +88,7 @@ class EdgeTtsTokenTest {
                 val amp = kotlin.math.abs(bb.getShort(i * 2).toInt())
                 if (amp > peak) peak = amp
             }
-            assert(peak > 18_000) { "Expected normalized loud peak for $style, got $peak" }
+            assert(peak in 7_500..16_500) { "Expected gentle notification-level peak for $style, got $peak" }
         }
         assertEquals(0, IntroSplashGenerator.synthesizeAhaSfxStereo44k("off").size)
         assertEquals("off", IntroSplashGenerator.normalizeAhaSfxStyle("none"))

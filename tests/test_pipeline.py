@@ -133,7 +133,8 @@ async def _run_render_pipeline_check() -> None:
             assert aha_wav is not None and aha_wav.exists() and aha_wav.stat().st_size > 10_000
             with wave.open(str(aha_wav), "rb") as wf:
                 samps = array.array("h", wf.readframes(wf.getnframes()))
-                assert max(abs(x) for x in samps) > 18_000, f"Aha SFX {aha_style} too quiet!"
+                peak = max(abs(x) for x in samps)
+                assert 7_500 <= peak <= 16_500, f"Unexpected Aha SFX peak for {aha_style}: {peak}"
         assert synthesize_aha_sfx_wav(work / "test_aha_off.wav", "off") is None
 
         # Create a 20s MP3 with varying energy (quiet intro -> steady verse -> loud chorus peak -> soft outro)

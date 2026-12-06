@@ -105,9 +105,14 @@ async def assemble_video(
         )
 
     concat_inputs = "".join(f"[a{i}]" for i in range(num_slides))
+    audio_filters.append(
+        f"{concat_inputs}concat=n={num_slides}:v=0:a=1,"
+        f"highpass=f=70,acompressor=threshold=-20dB:ratio=2.2:attack=12:release=140:makeup=1.5dB,"
+        f"loudnorm=I=-16:TP=-1.5:LRA=7[narr_master]"
+    )
+
     aha_wav = work_dir / "aha_sfx.wav"
     if clean_aha != "off" and flip_times_in_slides and synthesize_aha_sfx_wav(aha_wav, clean_aha, sample_rate=48000):
-        audio_filters.append(f"{concat_inputs}concat=n={num_slides}:v=0:a=1[narr_all]")
         audio_inputs.extend(["-i", str(aha_wav.resolve())])
         sfx_in_idx = num_slides
         n_flips = len(flip_times_in_slides)
@@ -119,18 +124,22 @@ async def assemble_video(
             split_out = "".join(f"[{lbl}]" for lbl in sfx_split_labels)
             audio_filters.append(f"[{sfx_in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,asplit={n_flips}{split_out}")
 
-        mix_inputs = ["[narr_all]"]
+        mix_inputs = ["[narr_master]"]
         for i, ft in enumerate(flip_times_in_slides):
             d_ms = max(0, int(round(ft * 1000.0)))
             out_lbl = f"sfx_d{i}"
             audio_filters.append(f"[{sfx_split_labels[i]}]adelay={d_ms}|{d_ms},apad=whole_dur={cursor:.4f}[{out_lbl}]")
             mix_inputs.append(f"[{out_lbl}]")
 
-        audio_filters.append(f"{''.join(mix_inputs)}amix=inputs={1 + n_flips}:duration=first:dropout_transition=0:normalize=0[aout]")
+        audio_filters.append(
+            f"{''.join(mix_inputs)}amix=inputs={1 + n_flips}:duration=first:dropout_transition=0:normalize=0,"
+            f"alimiter=limit=0.93:attack=5:release=50[aout]"
+        )
     else:
-        audio_filters.append(f"{concat_inputs}concat=n={num_slides}:v=0:a=1[aout]")
+        audio_filters.append("[narr_master]alimiter=limit=0.93:attack=5:release=50[aout]")
 
-    combined_audio = work_dir / "narration_full.m4a"
+    # Keep intermediate master audio in lossless 48kHz stereo WAV to prevent multi-generation AAC loss
+    combined_audio = work_dir / "narration_full.wav"
     await _run_ffmpeg(
         [
             *audio_inputs,
@@ -139,9 +148,7 @@ async def assemble_video(
             "-map",
             "[aout]",
             "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
+            "pcm_s16le",
             str(combined_audio.resolve()),
         ],
         cwd=work_dir,
@@ -250,76 +257,139 @@ async def assemble_video(
         last_v = "vfinal"
 
     audio_input_idx = len(visual_clips)
-    video_inputs.extend(["-i", str(combined_audio.resolve())])
-
     has_bgm = bool(bgm_path and bgm_path.exists() and bgm_volume > 0.001)
 
-    slides_mp4 = work_dir / "slides_body.mp4" if (has_intro or has_bgm) else output_mp4
-
-    await _run_ffmpeg(
-        [
-            *video_inputs,
-            "-filter_complex",
-            ";".join(video_filters),
-            "-map",
-            f"[{last_v}]",
-            "-map",
-            f"{audio_input_idx}:a",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "copy",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            str(slides_mp4.resolve()),
-        ],
-        cwd=work_dir,
-    )
-
-    # 4. Prepend Conveyor Belt intro splash + jingle if requested
-    current_mp4 = slides_mp4
-    if has_intro and intro_mp4 is not None:
-        if on_status:
-            on_status("Prepending Conveyor Belt intro splash & jingle...")
-        pre_bgm_mp4 = work_dir / "with_intro.mp4" if has_bgm else output_mp4
+    if has_intro or has_bgm:
+        slides_mp4 = work_dir / "slides_body.mp4"
         await _run_ffmpeg(
             [
-                "-i", str(intro_mp4.resolve()),
-                "-i", str(slides_mp4.resolve()),
+                *video_inputs,
                 "-filter_complex",
-                "[0:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[iv];"
-                "[1:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[sv];"
-                "[0:a]aresample=48000,aformat=channel_layouts=stereo[ia];"
-                "[1:a]aresample=48000,aformat=channel_layouts=stereo[sa];"
-                "[iv][ia][sv][sa]concat=n=2:v=1:a=1[vout][aout]",
-                "-map", "[vout]",
-                "-map", "[aout]",
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "20",
-                "-pix_fmt", "yuv420p",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-movflags", "+faststart",
-                str(pre_bgm_mp4.resolve()),
+                ";".join(video_filters),
+                "-map",
+                f"[{last_v}]",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "20",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(slides_mp4.resolve()),
             ],
             cwd=work_dir,
         )
-        current_mp4 = pre_bgm_mp4
+    else:
+        video_inputs.extend(["-i", str(combined_audio.resolve())])
+        await _run_ffmpeg(
+            [
+                *video_inputs,
+                "-filter_complex",
+                ";".join(video_filters),
+                "-map",
+                f"[{last_v}]",
+                "-map",
+                f"{audio_input_idx}:a",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "20",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+                str(output_mp4.resolve()),
+            ],
+            cwd=work_dir,
+        )
+
+    # 4. Prepend Conveyor Belt intro splash + jingle (keeping audio lossless if BGM follows)
+    current_video_mp4 = slides_mp4 if (has_intro or has_bgm) else output_mp4
+    current_audio_wav = combined_audio
+    if has_intro and intro_mp4 is not None:
+        if on_status:
+            on_status("Prepending Conveyor Belt intro splash & jingle...")
+        if has_bgm:
+            with_intro_video = work_dir / "with_intro_video.mp4"
+            await _run_ffmpeg(
+                [
+                    "-i", str(intro_mp4.resolve()),
+                    "-i", str(slides_mp4.resolve()),
+                    "-filter_complex",
+                    "[0:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[iv];"
+                    "[1:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[sv];"
+                    "[iv][sv]concat=n=2:v=1:a=0[vout]",
+                    "-map", "[vout]",
+                    "-an",
+                    "-c:v", "libx264",
+                    "-preset", "veryfast",
+                    "-crf", "20",
+                    "-pix_fmt", "yuv420p",
+                    str(with_intro_video.resolve()),
+                ],
+                cwd=work_dir,
+            )
+            current_video_mp4 = with_intro_video
+
+            master_wav = work_dir / "master_with_intro.wav"
+            await _run_ffmpeg(
+                [
+                    "-i", str(intro_mp4.resolve()),
+                    "-i", str(combined_audio.resolve()),
+                    "-filter_complex",
+                    "[0:a]aresample=48000,aformat=channel_layouts=stereo[ia];"
+                    "[1:a]aresample=48000,aformat=channel_layouts=stereo[sa];"
+                    "[ia][sa]concat=n=2:v=0:a=1[aout]",
+                    "-map", "[aout]",
+                    "-c:a", "pcm_s16le",
+                    str(master_wav.resolve()),
+                ],
+                cwd=work_dir,
+            )
+            current_audio_wav = master_wav
+        else:
+            await _run_ffmpeg(
+                [
+                    "-i", str(intro_mp4.resolve()),
+                    "-i", str(slides_mp4.resolve()),
+                    "-i", str(combined_audio.resolve()),
+                    "-filter_complex",
+                    "[0:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[iv];"
+                    "[1:v]fps=30,scale=1920:1080,setsar=1,format=yuv420p[sv];"
+                    "[0:a]aresample=48000,aformat=channel_layouts=stereo[ia];"
+                    "[2:a]aresample=48000,aformat=channel_layouts=stereo[sa];"
+                    "[iv][ia][sv][sa]concat=n=2:v=1:a=1[vout][aout]",
+                    "-map", "[vout]",
+                    "-map", "[aout]",
+                    "-c:v", "libx264",
+                    "-preset", "veryfast",
+                    "-crf", "20",
+                    "-pix_fmt", "yuv420p",
+                    "-c:a", "aac",
+                    "-b:a", "192k",
+                    "-movflags", "+faststart",
+                    str(output_mp4.resolve()),
+                ],
+                cwd=work_dir,
+            )
 
     # 5. Mix optional background MP3 track:
     #    - Never plays during the intro splash (delayed by intro_dur)
     #    - In "smart" mode, analyzes BPM & energy arc and slices/crossfades Opening -> Peak -> Outro
     #    - In "loop" mode, loops/trims linearly from 0:00
     if has_bgm and bgm_path is not None:
-        video_dur = probe_audio_duration(current_mp4)
+        video_dur = probe_audio_duration(current_audio_wav)
         intro_dur = probe_audio_duration(intro_mp4) if (has_intro and intro_mp4 is not None) else 0.0
         slides_dur = max(0.5, video_dur - intro_dur)
         vol = max(0.0, min(1.0, float(bgm_volume)))
@@ -351,7 +421,7 @@ async def assemble_video(
         if sliced_wav is not None and sliced_wav.exists():
             bgm_input_args = ["-i", str(sliced_wav.resolve())]
             bgm_filter = (
-                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"[2:a]aresample=48000,aformat=channel_layouts=stereo,"
                 f"{delay_part}apad=whole_dur={video_dur:.4f}[bgm]"
             )
         else:
@@ -364,7 +434,7 @@ async def assemble_video(
                 )
             bgm_input_args = ["-stream_loop", "-1", "-i", str(bgm_path.resolve())]
             bgm_filter = (
-                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"[2:a]aresample=48000,aformat=channel_layouts=stereo,"
                 f"atrim=0:{slides_dur:.4f},asetpts=PTS-STARTPTS,"
                 f"afade=t=in:st=0:d={fade_in:.4f},"
                 f"afade=t=out:st={fade_start:.4f}:d={fade_out:.4f},"
@@ -373,17 +443,21 @@ async def assemble_video(
 
         await _run_ffmpeg(
             [
-                "-i", str(current_mp4.resolve()),
+                "-i", str(current_video_mp4.resolve()),
+                "-i", str(current_audio_wav.resolve()),
                 *bgm_input_args,
                 "-filter_complex",
-                f"[0:a]aresample=48000,aformat=channel_layouts=stereo[main_a];"
+                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[main_mix][main_sc];"
                 f"{bgm_filter};"
-                f"[main_a][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mixed_a]",
+                f"[bgm][main_sc]sidechaincompress=threshold=0.04:ratio=3.5:attack=25:release=260:makeup=1[bgm_duck];"
+                f"[main_mix][bgm_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+                f"alimiter=limit=0.94:attack=5:release=50[mixed_a]",
                 "-map", "0:v",
                 "-map", "[mixed_a]",
                 "-c:v", "copy",
                 "-c:a", "aac",
                 "-b:a", "192k",
+                "-shortest",
                 "-movflags", "+faststart",
                 str(output_mp4.resolve()),
             ],

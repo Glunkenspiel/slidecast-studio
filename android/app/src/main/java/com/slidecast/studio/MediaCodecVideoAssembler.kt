@@ -41,9 +41,9 @@ object MediaCodecVideoAssembler {
     private const val HEIGHT = 1080
     private const val FPS = 20
     private const val VIDEO_BITRATE = 6_000_000
-    private const val TARGET_SAMPLE_RATE = 44100
+    private const val TARGET_SAMPLE_RATE = 48000
     private const val TARGET_CHANNELS = 2
-    private const val AUDIO_BITRATE = 128_000
+    private const val AUDIO_BITRATE = 192_000
     private const val TAIL_PAD_SEC = 1.45
     internal const val POST_SPLASH_PAUSE_SEC = 1.0
     internal const val SLIDE_LEAD_IN_SEC = 0.65
@@ -125,8 +125,8 @@ object MediaCodecVideoAssembler {
         val includeIntro = style != IntroSplashGenerator.STYLE_NONE
         val fade = crossfadeSec.coerceIn(0.0, 0.75)
 
-        // 1. Resample jingle + all slide narration clips to universal 44100 Hz Stereo PCM on disk
-        onProgress(42, "Resampling ${slides.size} slide audio tracks to 44.1kHz stereo...")
+        // 1. Master + resample jingle & all slide narration clips to 48 kHz Stereo PCM
+        onProgress(42, "Mastering ${slides.size} narration tracks (48kHz stereo · loudness normalized)...")
         val rawPcmFile = File(workDir, "full_pcm.raw")
         val startOffsets = mutableListOf<Double>()
         val segDurs = mutableListOf<Double>()
@@ -153,7 +153,7 @@ object MediaCodecVideoAssembler {
                 val slidePreRoll = if (idx == 0 && includeIntro) POST_SPLASH_PAUSE_SEC else SLIDE_LEAD_IN_SEC
                 val leadBuf = if (idx == 0) firstLeadBuf else slideLeadBuf
                 startOffsets.add(cursor)
-                val resampled = resampleToTargetStereo(clip.pcmBytes, clip.sampleRate, clip.channels)
+                val resampled = masterNarrationClipToTargetStereo(clip.pcmBytes, clip.sampleRate, clip.channels)
                 if (leadBuf.isNotEmpty()) {
                     out.write(leadBuf)
                 }
@@ -386,6 +386,10 @@ object MediaCodecVideoAssembler {
 
         val chunkBytes = ByteArray(16384)
         var frameIdx = 0
+        // Smooth envelope follower for speech-aware BGM ducking (~15ms attack, ~240ms release @ 48kHz)
+        var speechEnv = 0.0
+        val attackCoef = kotlin.math.exp(-1.0 / (0.015 * TARGET_SAMPLE_RATE))
+        val releaseCoef = kotlin.math.exp(-1.0 / (0.240 * TARGET_SAMPLE_RATE))
 
         narrationPcmFile.inputStream().buffered().use { inp ->
             outMixedPcmFile.outputStream().buffered().use { out ->
@@ -397,11 +401,21 @@ object MediaCodecVideoAssembler {
                     var pos = 0
                     while (pos < validBytes) {
                         if (frameIdx >= introFrames) {
-                            var l = bb.getShort(pos).toInt()
-                            var r = bb.getShort(pos + 2).toInt()
+                            val nl = bb.getShort(pos).toDouble()
+                            val nr = bb.getShort(pos + 2).toDouble()
+                            val mag = kotlin.math.max(kotlin.math.abs(nl), kotlin.math.abs(nr)) / 32768.0
+                            speechEnv = if (mag > speechEnv) {
+                                attackCoef * speechEnv + (1.0 - attackCoef) * mag
+                            } else {
+                                releaseCoef * speechEnv + (1.0 - releaseCoef) * mag
+                            }
+                            // Duck BGM smoothly by up to ~4.8 dB when active narration speaks; bloom cleanly on pauses
+                            val speechActivity = ((speechEnv - 0.018) / 0.06).coerceIn(0.0, 1.0)
+                            val duckMult = 1.0 - 0.42 * speechActivity
+
                             val bgmOffset = frameIdx - introFrames
                             val loopedFrame = bgmOffset % bgmFrames
-                            var gain = bgmVolume.toDouble()
+                            var gain = bgmVolume.toDouble() * duckMult
                             if (bgmOffset < fadeInFrames) {
                                 gain *= bgmOffset.toDouble() / fadeInFrames.toDouble()
                             }
@@ -409,12 +423,14 @@ object MediaCodecVideoAssembler {
                                 val rem = (totalVideoFrames - frameIdx).coerceAtLeast(0)
                                 gain *= rem.toDouble() / fadeOutFrames.toDouble()
                             }
-                            val bl = bgmBuf.getShort(loopedFrame * 4).toInt()
-                            val br = bgmBuf.getShort(loopedFrame * 4 + 2).toInt()
-                            l = (l + (bl * gain).roundToInt()).coerceIn(-32768, 32767)
-                            r = (r + (br * gain).roundToInt()).coerceIn(-32768, 32767)
-                            bb.putShort(pos, l.toShort())
-                            bb.putShort(pos + 2, r.toShort())
+                            val bl = bgmBuf.getShort(loopedFrame * 4).toDouble()
+                            val br = bgmBuf.getShort(loopedFrame * 4 + 2).toDouble()
+                            val mixL = nl + bl * gain
+                            val mixR = nr + br * gain
+                            val outL = (kotlin.math.tanh(mixL / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
+                            val outR = (kotlin.math.tanh(mixR / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
+                            bb.putShort(pos, outL.toShort())
+                            bb.putShort(pos + 2, outR.toShort())
                         }
                         pos += 4
                         frameIdx++
@@ -425,11 +441,92 @@ object MediaCodecVideoAssembler {
         }
     }
 
-    /** Linearly resample 16-bit PCM (mono or stereo, any sample rate) to 44100 Hz Stereo. */
+    /**
+     * Studio narration conditioning pipeline:
+     *  1) Cubic Catmull-Rom resample to 48kHz stereo
+     *  2) 65Hz 1st-order high-pass filter (removes DC offset & sub-bass rumble)
+     *  3) Active-speech RMS loudness normalization to -16 dBFS
+     *  4) 10ms fade-in / 14ms fade-out micro-declick + tanh soft-peak limiter
+     */
+    private fun masterNarrationClipToTargetStereo(pcm: ByteArray, srcRate: Int, srcChannels: Int): ByteArray {
+        val stereo = resampleToTargetStereo(pcm, srcRate, srcChannels)
+        val numFrames = stereo.size / 4
+        if (numFrames <= 0) return stereo
+
+        val bb = ByteBuffer.wrap(stereo).order(ByteOrder.LITTLE_ENDIAN)
+        val lArr = DoubleArray(numFrames)
+        val rArr = DoubleArray(numFrames)
+
+        // 1st-order ~65Hz high-pass @ 48kHz
+        val hpAlpha = 0.9915
+        var prevInL = 0.0
+        var prevOutL = 0.0
+        var prevInR = 0.0
+        var prevOutR = 0.0
+        var activeEnergy = 0.0
+        var activeCount = 0
+
+        for (i in 0 until numFrames) {
+            val inL = bb.getShort(i * 4).toDouble() / 32768.0
+            val inR = bb.getShort(i * 4 + 2).toDouble() / 32768.0
+            val hpL = hpAlpha * (prevOutL + inL - prevInL)
+            val hpR = hpAlpha * (prevOutR + inR - prevInR)
+            prevInL = inL
+            prevOutL = hpL
+            prevInR = inR
+            prevOutR = hpR
+            lArr[i] = hpL
+            rArr[i] = hpR
+
+            val mono = 0.5 * (hpL + hpR)
+            if (kotlin.math.abs(mono) > 0.014) {
+                activeEnergy += mono * mono
+                activeCount++
+            }
+        }
+
+        val targetRms = 0.158 // ~ -16 dBFS broadcast speech level
+        val gain = if (activeCount > (TARGET_SAMPLE_RATE / 10)) {
+            val activeRms = kotlin.math.sqrt(activeEnergy / activeCount).coerceAtLeast(0.008)
+            (targetRms / activeRms).coerceIn(0.65, 2.35)
+        } else {
+            1.0
+        }
+
+        val fadeInFrames = minOf(numFrames / 4, (0.010 * TARGET_SAMPLE_RATE).roundToInt())
+        val fadeOutFrames = minOf(numFrames / 4, (0.014 * TARGET_SAMPLE_RATE).roundToInt())
+
+        for (i in 0 until numFrames) {
+            var env = 1.0
+            if (fadeInFrames > 0 && i < fadeInFrames) {
+                env *= 0.5 * (1.0 - kotlin.math.cos(Math.PI * i / fadeInFrames))
+            }
+            if (fadeOutFrames > 0 && i >= numFrames - fadeOutFrames) {
+                val rem = (numFrames - 1 - i).coerceAtLeast(0)
+                env *= 0.5 * (1.0 - kotlin.math.cos(Math.PI * rem / fadeOutFrames))
+            }
+            val sL = kotlin.math.tanh(lArr[i] * gain * env * 1.05) * 30800.0
+            val sR = kotlin.math.tanh(rArr[i] * gain * env * 1.05) * 30800.0
+            bb.putShort(i * 4, sL.roundToInt().coerceIn(-32768, 32767).toShort())
+            bb.putShort(i * 4 + 2, sR.roundToInt().coerceIn(-32768, 32767).toShort())
+        }
+        return stereo
+    }
+
+    /** 4-point Catmull-Rom cubic resample 16-bit PCM (mono or stereo, any rate) to target Stereo. */
     private fun resampleToTargetStereo(pcm: ByteArray, srcRate: Int, srcChannels: Int): ByteArray {
         val safeCh = if (srcChannels >= 2) 2 else 1
         val srcFrames = pcm.size / (safeCh * 2)
         return resampleChunkToTargetStereo(pcm, srcFrames, srcRate, safeCh, TARGET_SAMPLE_RATE)
+    }
+
+    private fun cubicHermite(y0: Double, y1: Double, y2: Double, y3: Double, mu: Double): Double {
+        val mu2 = mu * mu
+        val a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3
+        val a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+        val a2 = -0.5 * y0 + 0.5 * y2
+        val a3 = y1
+        return a0 * mu * mu2 + a1 * mu2 + a2 * mu + a3
     }
 
     internal fun resampleChunkToTargetStereo(
@@ -456,23 +553,37 @@ object MediaCodecVideoAssembler {
 
         for (i in 0 until dstFrames) {
             val pos = i * ratio
-            val idx0 = pos.toInt().coerceIn(0, srcFrames - 1)
-            val idx1 = (idx0 + 1).coerceIn(0, srcFrames - 1)
-            val frac = pos - idx0
+            val idx1 = pos.toInt().coerceIn(0, srcFrames - 1)
+            val idx0 = (idx1 - 1).coerceIn(0, srcFrames - 1)
+            val idx2 = (idx1 + 1).coerceIn(0, srcFrames - 1)
+            val idx3 = (idx1 + 2).coerceIn(0, srcFrames - 1)
+            val frac = pos - idx1
 
             if (safeCh == 1) {
-                val s0 = srcBuf.getShort(idx0 * 2).toInt()
-                val s1 = srcBuf.getShort(idx1 * 2).toInt()
-                val sample = (s0 + (s1 - s0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
-                dstBuf.putShort(sample)
-                dstBuf.putShort(sample)
+                val v = cubicHermite(
+                    srcBuf.getShort(idx0 * 2).toDouble(),
+                    srcBuf.getShort(idx1 * 2).toDouble(),
+                    srcBuf.getShort(idx2 * 2).toDouble(),
+                    srcBuf.getShort(idx3 * 2).toDouble(),
+                    frac
+                ).roundToInt().coerceIn(-32768, 32767).toShort()
+                dstBuf.putShort(v)
+                dstBuf.putShort(v)
             } else {
-                val l0 = srcBuf.getShort(idx0 * 4).toInt()
-                val r0 = srcBuf.getShort(idx0 * 4 + 2).toInt()
-                val l1 = srcBuf.getShort(idx1 * 4).toInt()
-                val r1 = srcBuf.getShort(idx1 * 4 + 2).toInt()
-                val l = (l0 + (l1 - l0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
-                val r = (r0 + (r1 - r0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
+                val l = cubicHermite(
+                    srcBuf.getShort(idx0 * 4).toDouble(),
+                    srcBuf.getShort(idx1 * 4).toDouble(),
+                    srcBuf.getShort(idx2 * 4).toDouble(),
+                    srcBuf.getShort(idx3 * 4).toDouble(),
+                    frac
+                ).roundToInt().coerceIn(-32768, 32767).toShort()
+                val r = cubicHermite(
+                    srcBuf.getShort(idx0 * 4 + 2).toDouble(),
+                    srcBuf.getShort(idx1 * 4 + 2).toDouble(),
+                    srcBuf.getShort(idx2 * 4 + 2).toDouble(),
+                    srcBuf.getShort(idx3 * 4 + 2).toDouble(),
+                    frac
+                ).roundToInt().coerceIn(-32768, 32767).toShort()
                 dstBuf.putShort(l)
                 dstBuf.putShort(r)
             }

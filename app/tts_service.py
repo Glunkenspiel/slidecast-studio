@@ -5,14 +5,21 @@ and optional Google Cloud TTS premium routing + SRT caption timing.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import re
 import subprocess
+import urllib.error
+import urllib.request
+import wave
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 
 DEFAULT_DRAFT_VOICE = "en-US-ChristopherNeural"
+DEFAULT_GEMINI_VOICE = "gemini:Kore"
 
 VOICE_CATALOG: list[dict[str, str]] = [
     {
@@ -86,6 +93,65 @@ VOICE_CATALOG: list[dict[str, str]] = [
         "accent": "Australian English",
         "style": "Clear, modern presenter",
         "gcp_voice": "en-AU-Neural2-A",
+    },
+]
+
+GEMINI_VOICES: list[dict[str, str]] = [
+    {
+        "id": "gemini:Kore",
+        "name": "Kore",
+        "gender": "Female",
+        "accent": "Gemini Studio AI",
+        "style": "Firm, bright, confident narrator",
+    },
+    {
+        "id": "gemini:Charon",
+        "name": "Charon",
+        "gender": "Male",
+        "accent": "Gemini Studio AI",
+        "style": "Deep, warm documentary narrator",
+    },
+    {
+        "id": "gemini:Puck",
+        "name": "Puck",
+        "gender": "Male",
+        "accent": "Gemini Studio AI",
+        "style": "Upbeat, warm, energetic storyteller",
+    },
+    {
+        "id": "gemini:Fenrir",
+        "name": "Fenrir",
+        "gender": "Male",
+        "accent": "Gemini Studio AI",
+        "style": "Excitable, rich, engaging",
+    },
+    {
+        "id": "gemini:Zephyr",
+        "name": "Zephyr",
+        "gender": "Female",
+        "accent": "Gemini Studio AI",
+        "style": "Warm, clear, expressive",
+    },
+    {
+        "id": "gemini:Aoede",
+        "name": "Aoede",
+        "gender": "Female",
+        "accent": "Gemini Studio AI",
+        "style": "Breezy, articulate, smooth",
+    },
+    {
+        "id": "gemini:Orus",
+        "name": "Orus",
+        "gender": "Male",
+        "accent": "Gemini Studio AI",
+        "style": "Firm, grounded, executive",
+    },
+    {
+        "id": "gemini:Leda",
+        "name": "Leda",
+        "gender": "Female",
+        "accent": "Gemini Studio AI",
+        "style": "Youthful, crisp, modern",
     },
 ]
 
@@ -391,18 +457,160 @@ def synthesize_with_gcp_tts(text: str, voice: str, output_mp3: Path) -> SlideAud
     return SlideAudioResult(audio_path=output_mp3, duration_sec=duration, cues=cues)
 
 
+async def synthesize_with_gemini_tts(
+    text: str,
+    output_mp3: Path = Path("slide.mp3"),
+    voice: str = DEFAULT_GEMINI_VOICE,
+    api_key: Optional[str] = None,
+) -> SlideAudioResult:
+    """
+    Synthesize narration via Gemini Studio AI (`gemini-2.5-flash-preview-tts`) using the user's
+    GEMINI_API_KEY, making a single API call per slide to respect Tier-1 RPM limits.
+    """
+    resolved_key = (api_key or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    if not resolved_key:
+        raise RuntimeError("Gemini API key is missing. Add your GEMINI_API_KEY in Settings.")
+
+    raw_voice = (voice or "").strip()
+    valid_names = {v["id"].split(":", 1)[1] for v in GEMINI_VOICES}
+    if raw_voice.startswith("gemini:"):
+        voice_name = raw_voice.split(":", 1)[1] or "Kore"
+    elif raw_voice in valid_names:
+        voice_name = raw_voice
+    else:
+        voice_name = "Kore"
+
+    beats = _split_ssml_beats(text or "")
+    if len(beats) > 1:
+        spoken_prompt = " ... ".join(seg for seg, _ in beats if seg.strip()) or _strip_ssml(text)
+    else:
+        spoken_prompt = beats[0][0] if beats else _strip_ssml(text)
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash-preview-tts:generateContent?key={resolved_key}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": spoken_prompt}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {
+                        "voiceName": voice_name,
+                    }
+                }
+            },
+        },
+    }
+
+    def _call_and_decode() -> tuple[bytes, int, bool]:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {err_body[:240]}") from exc
+
+        candidates = body.get("candidates") or []
+        parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+        inline = None
+        for part in parts:
+            if "inlineData" in part and part["inlineData"].get("data"):
+                inline = part["inlineData"]
+                break
+        if not inline:
+            raise RuntimeError("Gemini TTS returned no inline audio data.")
+
+        raw_bytes = base64.b64decode(inline["data"])
+        mime = str(inline.get("mimeType") or "audio/L16;rate=24000")
+        rate_match = re.search(r"rate=(\d+)", mime)
+        sample_rate = int(rate_match.group(1)) if rate_match else 24000
+        is_wav = len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE"
+        return raw_bytes, sample_rate, is_wav
+
+    raw_bytes, sample_rate, is_wav = await asyncio.to_thread(_call_and_decode)
+
+    output_mp3 = Path(output_mp3)
+    output_mp3.parent.mkdir(parents=True, exist_ok=True)
+    tmp_wav = output_mp3.with_suffix(".gemini.wav")
+    try:
+        if is_wav:
+            tmp_wav.write_bytes(raw_bytes)
+        else:
+            with wave.open(str(tmp_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(raw_bytes)
+
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(tmp_wav),
+            "-codec:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            str(output_mp3),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg Gemini WAV->MP3 failed: {stderr.decode('utf-8', errors='replace')[:240]}")
+    finally:
+        if tmp_wav.exists():
+            tmp_wav.unlink()
+
+    duration = probe_audio_duration(output_mp3)
+    break_offsets: list[tuple[float, float]] = []
+    if len(beats) > 1:
+        total_weight = sum(max(1, len(seg)) for seg, _ in beats)
+        acc = 0
+        for seg, pause_sec in beats[:-1]:
+            acc += max(1, len(seg))
+            if pause_sec > 0:
+                t = max(0.25, min(duration - 0.25, (acc / total_weight) * duration))
+                break_offsets.append((t, min(2.5, pause_sec)))
+
+    cues = _fallback_proportional_cues(_strip_ssml(text), duration)
+    return SlideAudioResult(
+        audio_path=output_mp3,
+        duration_sec=duration,
+        cues=cues,
+        break_offsets=break_offsets,
+    )
+
+
 async def synthesize_slide_audio(
     text: str,
     voice: str = DEFAULT_DRAFT_VOICE,
     output_mp3: Path = Path("slide.mp3"),
     provider: str = "edge",
     use_premium_voice: bool = False,
+    api_key: Optional[str] = None,
 ) -> SlideAudioResult:
     """
     Main slide audio generation entrypoint: defaults to free edge-tts CLI subprocess
-    ('en-US-ChristopherNeural') for drafting/dogfooding, honors SSML <break time="..."/> beats,
-    records exact break timestamps for dynamic visual flips, and strips XML tags from caption cues.
+    ('en-US-ChristopherNeural') for drafting/dogfooding, routes 'gemini' Studio AI voices
+    when requested with a GEMINI_API_KEY, and optionally routes Google Cloud TTS.
     """
+    if provider == "gemini" or (voice or "").strip().startswith("gemini:"):
+        return await synthesize_with_gemini_tts(
+            text=text or "",
+            output_mp3=output_mp3,
+            voice=voice or DEFAULT_GEMINI_VOICE,
+            api_key=api_key,
+        )
+
     wants_premium = use_premium_voice or (provider == "gcp")
 
     _, break_offsets, beat_cues = await _synthesize_audio_beats(

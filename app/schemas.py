@@ -65,7 +65,8 @@ class SaveDeckRequest(BaseModel):
 class RenderRequest(BaseModel):
     plan: PresentationPlan
     voice: str = Field(default="en-US-ChristopherNeural")
-    tts_provider: Literal["edge", "gcp"] = Field(default="edge")
+    tts_provider: Literal["edge", "gemini", "gcp"] = Field(default="edge")
+    api_key: Optional[str] = Field(default=None)
     use_premium_voice: bool = Field(default=False)
     slide_theme: Literal["obsidian", "slate", "ivory", "emerald"] = Field(default="obsidian")
     burn_captions: bool = Field(default=False)
@@ -83,7 +84,8 @@ class RenderRequest(BaseModel):
 
 class VoicePreviewRequest(BaseModel):
     voice: str = Field(default="en-US-ChristopherNeural")
-    tts_provider: Literal["edge", "gcp"] = Field(default="edge")
+    tts_provider: Literal["edge", "gemini", "gcp"] = Field(default="edge")
+    api_key: Optional[str] = Field(default=None)
     use_premium_voice: bool = Field(default=False)
     text: str = Field(
         default="Welcome to Conveyor Belt. Your story, engineered for clarity and narrated in crisp HD."

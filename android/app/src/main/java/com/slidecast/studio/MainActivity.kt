@@ -497,6 +497,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveApiKey(apiKey: String) {
+            prefs.edit().putString("gemini_api_key", apiKey.trim()).commit()
+        }
+
+        @JavascriptInterface
         fun saveSettings(apiKey: String, model: String, splashStyle: String, inputMode: String) {
             val trimmedKey = apiKey.trim()
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
@@ -506,7 +511,7 @@ class MainActivity : AppCompatActivity() {
                 .putString("gemini_model", model.trim().ifBlank { "gemini-1.5-pro" })
                 .putString("splash_style", cleanSplash)
                 .putString("input_mode", cleanMode)
-                .apply()
+                .commit()
             scope.launch {
                 val voiceData = ttsEngine.listVoicesJson(trimmedKey.isNotBlank())
                 emitJsEvent("voices_updated", voiceData)
@@ -549,8 +554,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun auditionVoice(voiceId: String) {
-            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+        fun auditionVoice(voiceId: String, apiKeyOverride: String = "") {
+            val trimmedOverride = apiKeyOverride.trim()
+            if (trimmedOverride.isNotBlank()) {
+                prefs.edit().putString("gemini_api_key", trimmedOverride).commit()
+            }
+            val apiKey = trimmedOverride.ifBlank { prefs.getString("gemini_api_key", "") ?: "" }
             scope.launch {
                 val sampleText = "Welcome to Conveyor Belt. Ideas in motion, narrated cleanly and naturally."
                 val outWav = File(rendersDir, "voice_audition.wav")
@@ -720,9 +729,14 @@ class MainActivity : AppCompatActivity() {
             splashStyle: String,
             bgmVolume: Double,
             ahaSfxStyle: String = "chime",
-            bgmFitMode: String = "smart"
+            bgmFitMode: String = "smart",
+            apiKeyOverride: String = ""
         ) {
-            val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            val trimmedOverride = apiKeyOverride.trim()
+            if (trimmedOverride.isNotBlank()) {
+                prefs.edit().putString("gemini_api_key", trimmedOverride).commit()
+            }
+            val apiKey = trimmedOverride.ifBlank { prefs.getString("gemini_api_key", "") ?: "" }
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
             val cleanAha = IntroSplashGenerator.normalizeAhaSfxStyle(ahaSfxStyle)
             val cleanBgmFit = BgmSmartSlicer.normalizeFitMode(bgmFitMode)

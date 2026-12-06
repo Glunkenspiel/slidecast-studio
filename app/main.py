@@ -42,7 +42,7 @@ from app.schemas import (
     VoicePreviewRequest,
 )
 from app.slide_renderer import render_slide_beats_to_pngs, render_slide_html, render_slides_to_pngs
-from app.tts_service import VOICE_CATALOG, SlideAudioResult, probe_audio_duration, synthesize_slide_audio
+from app.tts_service import GEMINI_VOICES, VOICE_CATALOG, SlideAudioResult, probe_audio_duration, synthesize_slide_audio
 from app.video_assembler import PADDING_TAIL_SEC, POST_SPLASH_PAUSE_SEC, SLIDE_LEAD_IN_SEC, assemble_video
 
 load_dotenv()
@@ -249,6 +249,7 @@ async def api_health() -> dict[str, Any]:
     return {
         "environment": get_environment_status(),
         "voices": VOICE_CATALOG,
+        "gemini_voices": GEMINI_VOICES,
         "sample_deck": SAMPLE_DECK.model_dump(),
     }
 
@@ -287,15 +288,18 @@ async def api_preview_slide(req: RenderSlidePreviewRequest) -> dict[str, str]:
 @app.post("/api/preview-voice")
 async def api_preview_voice(req: VoicePreviewRequest) -> FileResponse:
     safe_voice = "".join(c for c in req.voice if c.isalnum() or c in ("-", "_")) or "en-US-ChristopherNeural"
-    use_premium = req.use_premium_voice or (req.tts_provider == "gcp")
-    out_mp3 = PREVIEWS_DIR / f"preview_{'gcp' if use_premium else 'edge'}_{safe_voice}.mp3"
+    is_gemini = req.tts_provider == "gemini" or (req.voice or "").strip().startswith("gemini:")
+    use_premium = (not is_gemini) and (req.use_premium_voice or (req.tts_provider == "gcp"))
+    provider = "gemini" if is_gemini else ("gcp" if use_premium else "edge")
+    out_mp3 = PREVIEWS_DIR / f"preview_{provider}_{safe_voice}.mp3"
     try:
         await synthesize_slide_audio(
             text=req.text,
             voice=req.voice,
             output_mp3=out_mp3,
-            provider="gcp" if use_premium else "edge",
+            provider=provider,
             use_premium_voice=use_premium,
+            api_key=req.api_key,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Voice preview failed: {exc}") from exc
@@ -345,15 +349,21 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             s.slide_number = i
 
         # Step 1: Synthesize TTS audio with strict voice consistency
-        # If premium TTS fails mid-deck, notify in logs, switch to free edge-tts, and restart from Slide 1
-        use_premium = req.use_premium_voice or (req.tts_provider == "gcp")
-        active_voice = req.voice or "en-US-ChristopherNeural"
+        # If premium/Gemini TTS fails mid-deck, notify in logs, switch to free edge-tts, and restart from Slide 1
+        is_gemini = req.tts_provider == "gemini" or (req.voice or "").strip().startswith("gemini:")
+        use_premium = (not is_gemini) and (req.use_premium_voice or (req.tts_provider == "gcp"))
+        active_provider = "gemini" if is_gemini else ("gcp" if use_premium else "edge")
+        active_voice = req.voice or ("gemini:Kore" if is_gemini else "en-US-ChristopherNeural")
         fallback_applied = False
         audio_results: list[SlideAudioResult] = []
 
         while True:
             audio_results.clear()
-            mode_label = "Premium GCP TTS" if use_premium else "Free Edge-TTS Drafting"
+            mode_label = (
+                "Gemini Studio AI TTS"
+                if active_provider == "gemini"
+                else ("Premium GCP TTS" if active_provider == "gcp" else "Free Edge-TTS Drafting")
+            )
             job.log(f"Synthesizing narration for {total} slides ({mode_label} · {active_voice})...", 5, "TTS Narration")
             failed_idx = -1
             fail_err = ""
@@ -364,8 +374,9 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
                         text=slide.narration_script,
                         voice=active_voice,
                         output_mp3=mp3_path,
-                        provider="gcp" if use_premium else "edge",
-                        use_premium_voice=use_premium,
+                        provider=active_provider,
+                        use_premium_voice=(active_provider == "gcp"),
+                        api_key=req.api_key,
                     )
                 except Exception as exc:
                     failed_idx = idx
@@ -381,8 +392,9 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
 
             if failed_idx == -1:
                 break
-            if not fallback_applied and (use_premium or active_voice != "en-US-ChristopherNeural"):
+            if not fallback_applied and (active_provider != "edge" or active_voice != "en-US-ChristopherNeural"):
                 fallback_applied = True
+                active_provider = "edge"
                 use_premium = False
                 active_voice = "en-US-ChristopherNeural"
                 job.log(

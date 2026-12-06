@@ -279,8 +279,11 @@
         </div>
       </div>
       <div class="field">
-        <label>Gemini API Key</label>
-        <input type="password" id="set-key" placeholder="AIza..." />
+        <label><span>Gemini API Key</span><span class="mono" id="key-status">Not Set</span></label>
+        <div class="row" style="align-items:center;">
+          <input type="password" id="set-key" placeholder="AIza..." style="flex:1;" />
+          <button type="button" class="btn btn-g btn-sm" id="btn-toggle-key">Show</button>
+        </div>
       </div>
       <div class="field">
         <label>Storyboard Model</label>
@@ -298,7 +301,7 @@
 <script>
 (() => {
   const LAYOUTS = ['title','before-after-flip','threshold-radar','conductor-network','value-inversion','action-roadmap'];
-  const state = { plan: null, sample: null, theme: 'obsidian', engine: 'edge', voice: 'edge:en-US-ChristopherNeural', allVoices: [], splash: 'edison', ahaSfx: 'chime', bgmFitMode: 'smart', hasBgm: false, logs: [] };
+  const state = { plan: null, sample: null, theme: 'obsidian', engine: 'edge', voice: 'edge:en-US-ChristopherNeural', allVoices: [], hasApiKey: false, splash: 'edison', ahaSfx: 'chime', bgmFitMode: 'smart', hasBgm: false, logs: [] };
   const $ = (id) => document.getElementById(id);
   const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
   const spokenWords = (s) => {
@@ -711,11 +714,30 @@
     return 'google';
   }
 
+  function syncKeyStatus(rawKey) {
+    const clean = String(rawKey || '').trim();
+    state.hasApiKey = clean.length > 0;
+    const st = $('key-status');
+    if (st) {
+      st.textContent = state.hasApiKey ? `✓ Saved (${clean.slice(0, 6)}…)` : 'Not Set';
+      st.style.color = state.hasApiKey ? 'var(--ok)' : 'var(--muted)';
+    }
+    const gOpt = $('engine-sel') && $('engine-sel').querySelector('option[value="gemini"]');
+    if (gOpt) {
+      gOpt.textContent = state.hasApiKey
+        ? 'Gemini Studio AI (API Key Active · 1 Call/Slide)'
+        : 'Gemini Studio AI (Add API Key in Settings)';
+    }
+    updateEngineNote(state.engine);
+  }
+
   function updateEngineNote(eng) {
     const el = $('engine-note');
     if (!el) return;
     if (eng === 'gemini') {
-      el.textContent = 'Single-request/slide optimization active (~6 calls/deck, fits Tier 1 10 RPM cap). Auto-falls back to Edge Neural if daily RPD hits.';
+      el.textContent = state.hasApiKey
+        ? 'API Key active — 1 call/slide optimization (~6 calls/deck, fits Tier 1 10 RPM cap).'
+        : 'Enter your Gemini API Key in Settings to activate Gemini Studio AI voices.';
     } else if (eng === 'google') {
       el.textContent = 'Uses device Android / Google WaveNet synthesis (works offline).';
     } else {
@@ -768,6 +790,7 @@
         $('in-json').value = JSON.stringify(state.sample, null, 2);
       }
       $('set-key').value = d.api_key || '';
+      syncKeyStatus(d.api_key || '');
       $('set-model').value = d.model || 'gemini-3.5-flash';
       populateVoices(d.voices, d.recommended_voice, d.saved_engine, d.saved_voice);
       syncSplashSelects(d.splash_style || 'edison', false);
@@ -1135,7 +1158,7 @@
   }
   $('btn-audition').onclick = () => {
     $('btn-audition').disabled = true; $('btn-audition').textContent = '...';
-    AndroidStudio.auditionVoice($('voice-sel').value || 'default');
+    AndroidStudio.auditionVoice($('voice-sel').value || 'default', ($('set-key') && $('set-key').value) || '');
   };
   $('btn-pick-bgm').onclick = () => AndroidStudio.pickBackgroundMusic();
   $('btn-clear-bgm').onclick = () => {
@@ -1167,7 +1190,8 @@
       $('splash-sel').value || 'edison',
       Number($('in-bgm-vol').value) / 100,
       ($('aha-sel') && $('aha-sel').value) || state.ahaSfx || 'chime',
-      ($('bgm-fit-sel') && $('bgm-fit-sel').value) || state.bgmFitMode || 'smart'
+      ($('bgm-fit-sel') && $('bgm-fit-sel').value) || state.bgmFitMode || 'smart',
+      ($('set-key') && $('set-key').value) || ''
     );
   };
   $('btn-preview-intro').onclick = () => {
@@ -1181,6 +1205,24 @@
 
   $('btn-settings').onclick = () => $('modal-settings').classList.remove('hidden');
   $('btn-close-set').onclick = () => $('modal-settings').classList.add('hidden');
+  if ($('btn-toggle-key')) {
+    $('btn-toggle-key').onclick = () => {
+      const inp = $('set-key');
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('btn-toggle-key').textContent = show ? 'Hide' : 'Show';
+    };
+  }
+  if ($('set-key')) {
+    const onKeyChange = () => {
+      const val = $('set-key').value || '';
+      syncKeyStatus(val);
+      if (AndroidStudio.saveApiKey) AndroidStudio.saveApiKey(val);
+    };
+    $('set-key').oninput = onKeyChange;
+    $('set-key').onchange = onKeyChange;
+  }
   function applyInputMode(mode) {
     const m = (mode === 'json') ? 'json' : 'api';
     state.inputMode = m;
@@ -1194,11 +1236,13 @@
   $('btn-save-set').onclick = () => {
     const chosenSplash = $('set-splash').value || 'edison';
     const chosenMode = $('set-input-mode') ? $('set-input-mode').value : 'api';
+    const rawKey = $('set-key').value || '';
     syncSplashSelects(chosenSplash, true);
     applyInputMode(chosenMode);
-    AndroidStudio.saveSettings($('set-key').value, $('set-model').value, chosenSplash, chosenMode);
+    syncKeyStatus(rawKey);
+    AndroidStudio.saveSettings(rawKey, $('set-model').value, chosenSplash, chosenMode);
     $('modal-settings').classList.add('hidden');
-    toast('Settings saved.');
+    toast(rawKey.trim() ? 'Settings & API key saved!' : 'Settings saved.');
   };
 
   // Launch initial splash immediately using persisted native preference

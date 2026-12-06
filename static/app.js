@@ -23,6 +23,7 @@
     stage: 1,
     env: null,
     voices: [],
+    geminiVoices: [],
     sampleDeck: null,
     deckId: null,
     themeInput: '',
@@ -84,17 +85,56 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function hasGeminiKey() {
+    const envHas = Boolean(state.env && state.env.gemini && state.env.gemini.api_key_in_env);
+    return envHas || Boolean(state.apiKey && state.apiKey.trim());
+  }
+
   function populateVoiceSelects() {
-    const optionsHtml = state.voices
+    const edgeHtml = state.voices
       .map(
         (v) =>
           `<option value="${v.id}">${v.name} (${v.gender}, ${v.accent}) — ${v.style}</option>`
       )
       .join('');
-    $('input-voice').innerHTML = optionsHtml;
-    $('render-voice-select').innerHTML = optionsHtml;
-    $('input-voice').value = state.voice;
-    $('render-voice-select').value = state.voice;
+    const gemHtml = state.geminiVoices
+      .map(
+        (v) =>
+          `<option value="${v.id}">${v.name} (${v.gender}, Studio AI) — ${v.style}</option>`
+      )
+      .join('');
+
+    const inputSel = $('input-voice');
+    if (gemHtml && hasGeminiKey()) {
+      inputSel.innerHTML =
+        `<optgroup label="Edge Neural (Free)">${edgeHtml}</optgroup>` +
+        `<optgroup label="Gemini Studio AI">${gemHtml}</optgroup>`;
+    } else {
+      inputSel.innerHTML = edgeHtml;
+    }
+
+    const providerSel = $('render-provider-select');
+    const activeProvider = (providerSel && providerSel.value) || state.ttsProvider || 'edge';
+    const renderSel = $('render-voice-select');
+    if (activeProvider === 'gemini' && gemHtml) {
+      renderSel.innerHTML = gemHtml;
+      if (!String(state.voice || '').startsWith('gemini:')) {
+        state.voice = state.geminiVoices[0].id;
+      }
+      renderSel.value = state.voice;
+    } else {
+      renderSel.innerHTML = edgeHtml;
+      if (!state.voices.some((v) => v.id === state.voice) && state.voices.length > 0) {
+        state.voice = state.voices[0].id;
+      }
+      renderSel.value = state.voice;
+    }
+
+    if ([...inputSel.options].some((o) => o.value === state.voice)) {
+      inputSel.value = state.voice;
+    } else if (inputSel.options.length > 0) {
+      inputSel.value = inputSel.options[0].value;
+    }
   }
 
   function renderEnvironmentStatus() {
@@ -111,6 +151,19 @@
       label.textContent = 'Setup Needed';
     }
 
+    const hasKey = hasGeminiKey();
+    const gemOpt = $('opt-gemini-tts');
+    if (gemOpt) {
+      gemOpt.disabled = !hasKey;
+      gemOpt.textContent = hasKey
+        ? 'Gemini Studio AI (Ready — API Key Active)'
+        : 'Gemini Studio AI (Add Gemini API Key in Settings)';
+    }
+    if ($('render-provider-select') && $('render-provider-select').value === 'gemini' && !hasKey) {
+      $('render-provider-select').value = 'edge';
+      state.ttsProvider = 'edge';
+    }
+
     const gcpAvail = env.tts.gcp_tts.available;
     const gcpOpt = $('opt-gcp-tts');
     gcpOpt.disabled = !gcpAvail;
@@ -118,7 +171,6 @@
       ? 'Google Cloud TTS (Credentials Detected)'
       : 'Google Cloud TTS (Set GOOGLE_APPLICATION_CREDENTIALS)';
 
-    const hasKey = env.gemini.api_key_in_env || Boolean(state.apiKey);
     const rows = [
       {
         name: 'FFmpeg',
@@ -168,9 +220,10 @@
       const data = await res.json();
       state.env = data.environment;
       state.voices = data.voices || [];
+      state.geminiVoices = data.gemini_voices || [];
       state.sampleDeck = data.sample_deck;
-      populateVoiceSelects();
       renderEnvironmentStatus();
+      populateVoiceSelects();
     } catch (err) {
       showToast('Failed to connect to local FastAPI server.', 'error');
     }
@@ -185,9 +238,12 @@
           state.deckId = data.data.deck_id;
           state.plan = data.data.plan;
           state.voice = data.data.voice || state.voice;
+          if (String(state.voice).startsWith('gemini:')) {
+            state.ttsProvider = 'gemini';
+            if ($('render-provider-select')) $('render-provider-select').value = 'gemini';
+          }
           state.slideTheme = data.data.slide_theme || state.slideTheme;
-          $('input-voice').value = state.voice;
-          $('render-voice-select').value = state.voice;
+          populateVoiceSelects();
           $('stage2-theme-select').value = state.slideTheme;
           setStage(2);
           showToast('Loaded your last saved deck.', 'success');
@@ -212,12 +268,28 @@
 
   $('input-voice').addEventListener('change', (e) => {
     state.voice = e.target.value;
-    $('render-voice-select').value = state.voice;
+    if (String(state.voice).startsWith('gemini:') && hasGeminiKey()) {
+      state.ttsProvider = 'gemini';
+      if ($('render-provider-select')) $('render-provider-select').value = 'gemini';
+    } else if ($('render-provider-select') && $('render-provider-select').value === 'gemini') {
+      state.ttsProvider = 'edge';
+      $('render-provider-select').value = 'edge';
+    }
+    populateVoiceSelects();
   });
+
+  if ($('render-provider-select')) {
+    $('render-provider-select').addEventListener('change', (e) => {
+      state.ttsProvider = e.target.value || 'edge';
+      populateVoiceSelects();
+    });
+  }
 
   $('render-voice-select').addEventListener('change', (e) => {
     state.voice = e.target.value;
-    $('input-voice').value = state.voice;
+    if ([...$('input-voice').options].some((o) => o.value === state.voice)) {
+      $('input-voice').value = state.voice;
+    }
   });
 
   $('input-slide-theme').addEventListener('change', (e) => {
@@ -236,13 +308,16 @@
     const btn = $('btn-preview-voice');
     btn.disabled = true;
     btn.textContent = 'Loading...';
+    const selectedVoice = $('input-voice').value;
+    const provider = String(selectedVoice || '').startsWith('gemini:') ? 'gemini' : 'edge';
     try {
       const res = await fetch('/api/preview-voice', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          voice: $('input-voice').value,
-          tts_provider: 'edge',
+          voice: selectedVoice,
+          tts_provider: provider,
+          api_key: state.apiKey || null,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -800,6 +875,7 @@
           plan: state.plan,
           voice: $('render-voice-select').value,
           tts_provider: $('render-provider-select').value,
+          api_key: state.apiKey || null,
           slide_theme: state.slideTheme,
           burn_captions: $('render-captions-toggle').checked,
           crossfade_seconds: Number($('render-crossfade').value),
@@ -896,6 +972,16 @@
   $('settings-modal').addEventListener('click', (e) => {
     if (e.target === $('settings-modal')) closeSettings();
   });
+  function applyApiKeyFromSettingsInput() {
+    state.apiKey = ($('setting-api-key').value || '').trim();
+    localStorage.setItem('slidecast_gemini_key', state.apiKey);
+    renderEnvironmentStatus();
+    populateVoiceSelects();
+  }
+  if ($('setting-api-key')) {
+    $('setting-api-key').addEventListener('input', applyApiKeyFromSettingsInput);
+    $('setting-api-key').addEventListener('change', applyApiKeyFromSettingsInput);
+  }
   $('btn-save-settings').addEventListener('click', () => {
     state.apiKey = $('setting-api-key').value.trim();
     state.model = $('setting-model').value.trim() || 'gemini-3.5-flash';
@@ -903,6 +989,7 @@
     localStorage.setItem('slidecast_gemini_key', state.apiKey);
     localStorage.setItem('slidecast_gemini_model', state.model);
     renderEnvironmentStatus();
+    populateVoiceSelects();
     closeSettings();
     showToast('Studio settings saved.', 'success');
   });

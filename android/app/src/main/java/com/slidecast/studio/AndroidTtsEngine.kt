@@ -438,7 +438,7 @@ class AndroidTtsEngine(context: Context) {
             arr.put(JSONObject().apply {
                 put("id", id)
                 put("engine", "gemini")
-                put("label", if (hasApiKey) "✦ $label" else "✦ $label [Needs API Key]")
+                put("label", "✦ $label")
             })
         }
 

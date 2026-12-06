@@ -778,8 +778,10 @@
           const player = $('final-video-player');
           player.src = `${job.video_url}?t=${Date.now()}`;
           player.load();
-          $('btn-download-mp4').href = `${job.video_url}?download=1`;
-          $('video-meta-info').textContent = `1920×1080 · H.264 / AAC · ${formatSeconds(job.duration_sec || 0)}`;
+          const dlName = job.download_filename || 'Conveyor Belt.mp4';
+          $('btn-download-mp4').href = `${job.video_url}?download=1&filename=${encodeURIComponent(dlName)}`;
+          $('btn-download-mp4').setAttribute('download', dlName);
+          $('video-meta-info').textContent = `1920×1080 · H.264 / AAC · ${formatSeconds(job.duration_sec || 0)} · ${dlName}`;
           showToast('MP4 video rendered successfully!', 'success');
         } else if (job.status === 'failed') {
           es.close();

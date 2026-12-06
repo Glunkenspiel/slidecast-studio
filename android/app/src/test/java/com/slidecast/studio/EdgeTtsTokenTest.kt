@@ -27,4 +27,16 @@ class EdgeTtsTokenTest {
         val cues = AndroidTtsEngine.buildProportionalCues(raw, 10.0)
         assert(cues.none { it.text.contains("<break") })
     }
+
+    @Test
+    fun videoFileNameMatchesTitleFollowedByTimestamp() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 6, 9, 5, 42)
+        }
+        val actual = MainActivity.buildVideoFileName("AI Conveyor Belt: Flip?", cal.time)
+        assertEquals("AI Conveyor Belt Flip 2026 12 06 09 05.mp4", actual)
+
+        val fallback = MainActivity.buildVideoFileName("   ***   ", cal.time)
+        assertEquals("Conveyor Belt 2026 12 06 09 05.mp4", fallback)
+    }
 }

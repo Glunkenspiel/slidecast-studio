@@ -215,7 +215,8 @@
         <p class="sub" id="v-path"></p>
         <video id="v-player" controls playsinline></video>
         <div class="row">
-          <button class="btn btn-p" id="btn-share">Share / Export MP4</button>
+          <button class="btn btn-p" id="btn-save-as">Save MP4 Copy</button>
+          <button class="btn btn-s" id="btn-share">Share / Export MP4</button>
           <button class="btn btn-s" id="btn-back-edit">Edit Slides</button>
         </div>
       </div>
@@ -727,10 +728,18 @@
         $('p-stage').textContent = 'Completed!'; $('p-pct').textContent = '100%'; $('p-fill').style.width = '100%';
         $('video-card').classList.remove('hidden');
         const slideNote = d.slide_count ? `${d.slide_count} slides · ` : '';
-        $('v-path').textContent = `Saved to ${d.saved_path} (${slideNote}${fmtSec(d.duration_sec)})`;
+        const nameNote = d.filename ? `${d.filename} · ` : '';
+        $('v-path').textContent = `Saved: ${d.saved_path} (${nameNote}${slideNote}${fmtSec(d.duration_sec)})`;
         $('v-player').src = `${d.video_url}?t=${Date.now()}`;
         $('v-player').load();
-        toast(`1080p MP4 (${d.slide_count || ''} slides) saved to Movies/ConveyorBelt!`);
+        if (d.saved_to_gallery) {
+          toast(`Saved ${d.filename || 'MP4'} to Movies/ConveyorBelt!`);
+        } else {
+          const warn = d.gallery_error ? `MediaStore notice: ${d.gallery_error}. Tap "Save MP4 Copy" to export.` : 'Saved in app storage. Tap "Save MP4 Copy" to export.';
+          state.logs.push(warn);
+          $('p-log').textContent = state.logs.slice(-24).join('\n');
+          toast('Rendered! Tap "Save MP4 Copy" to choose folder.');
+        }
       } else {
         const errMsg = d.error || 'Render failed.';
         $('p-stage').textContent = 'Render Failed';
@@ -738,6 +747,12 @@
         $('p-log').textContent = state.logs.slice(-24).join('\n');
         $('p-log').scrollTop = $('p-log').scrollHeight;
         toast(errMsg);
+      }
+    } else if (ev.type === 'video_saved_as') {
+      if (d.ok) {
+        toast(`Saved copy: ${d.filename || 'MP4'}`);
+      } else {
+        toast(d.error || 'Save MP4 Copy failed.');
       }
     }
   };
@@ -961,6 +976,7 @@
     $('btn-preview-intro').disabled = true; $('btn-preview-intro').textContent = 'Building Bumper...';
     AndroidStudio.previewIntroBumper(style);
   };
+  $('btn-save-as').onclick = () => AndroidStudio.saveLatestVideoAs();
   $('btn-share').onclick = () => AndroidStudio.shareLatestVideo();
 
   $('btn-settings').onclick = () => $('modal-settings').classList.remove('hidden');

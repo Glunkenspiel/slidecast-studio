@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,22 +29,89 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        fun sanitizeTitleForFilename(deckTitle: String): String {
+            val cleaned = deckTitle
+                .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .trimEnd('.', ' ')
+                .take(64)
+                .trimEnd('.', ' ')
+            return cleaned.ifBlank { "Conveyor Belt" }
+        }
+
+        fun buildVideoFileName(deckTitle: String, date: Date = Date()): String {
+            val titlePart = sanitizeTitleForFilename(deckTitle)
+            val stamp = SimpleDateFormat("yyyy MM dd HH mm", Locale.US).format(date)
+            return "$titlePart $stamp.mp4"
+        }
+    }
+
+    private data class GallerySaveResult(
+        val savedPath: String,
+        val savedToGallery: Boolean,
+        val finalDisplayName: String,
+        val error: String? = null
+    )
 
     private lateinit var webView: WebView
     private lateinit var ttsEngine: AndroidTtsEngine
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var latestMp4File: File? = null
+    private var latestMp4DisplayName: String = "Conveyor Belt.mp4"
     private var selectedBgmFile: File? = null
     private var selectedBgmName: String? = null
 
     private val prefs by lazy { getSharedPreferences("slidecast_prefs", Context.MODE_PRIVATE) }
     private val rendersDir by lazy { File(cacheDir, "renders").apply { mkdirs() } }
+    private val exportsDir by lazy { File(filesDir, "exports").apply { mkdirs() } }
     private val bgmDir by lazy { File(cacheDir, "bgm").apply { mkdirs() } }
+
+    private val saveVideoLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("video/mp4")
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        val src = latestMp4File
+        if (src == null || !src.exists()) {
+            emitJsEvent("video_saved_as", JSONObject().apply {
+                put("ok", false)
+                put("error", "No rendered MP4 is currently available.")
+            })
+            return@registerForActivityResult
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    src.inputStream().use { inp ->
+                        inp.copyTo(out)
+                        out.flush()
+                    }
+                } ?: throw IOException("Could not open destination file for writing.")
+            }.onSuccess {
+                emitJsEvent("video_saved_as", JSONObject().apply {
+                    put("ok", true)
+                    put("filename", resolveDisplayName(uri) ?: latestMp4DisplayName)
+                })
+            }.onFailure { err ->
+                emitJsEvent("video_saved_as", JSONObject().apply {
+                    put("ok", false)
+                    put("error", err.message ?: "Failed to save MP4 copy.")
+                })
+            }
+        }
+    }
 
     private val bgmPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -137,25 +205,166 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveMp4ToGallery(mp4File: File, displayName: String): String? {
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ConveyorBelt")
-                }
-                val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: return null
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    mp4File.inputStream().use { it.copyTo(out) }
-                }
-                "Movies/ConveyorBelt/$displayName"
-            } else {
-                mp4File.absolutePath
-            }
-        }.getOrNull()
+    private fun uniqueTargetFile(dir: File, baseDisplayName: String): File {
+        val baseStem = baseDisplayName.removeSuffix(".mp4")
+        var candidate = File(dir, baseDisplayName)
+        var counter = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "$baseStem ($counter).mp4")
+            counter++
+        }
+        return candidate
     }
+
+    private suspend fun saveMp4ToGallery(mp4File: File, baseDisplayName: String): GallerySaveResult =
+        withContext(Dispatchers.IO) {
+            // Keep a persistent app-owned export copy using the clean <Title> YYYY MM DD HH MM.mp4 filename
+            val persistentCopy = runCatching {
+                val oldExports = exportsDir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+                oldExports.drop(6).forEach { it.delete() }
+                val dest = uniqueTargetFile(exportsDir, baseDisplayName)
+                mp4File.inputStream().use { inp ->
+                    dest.outputStream().use { out ->
+                        inp.copyTo(out)
+                        out.flush()
+                    }
+                }
+                dest
+            }.getOrNull()
+
+            if (persistentCopy != null && persistentCopy.exists()) {
+                latestMp4File = persistentCopy
+                latestMp4DisplayName = persistentCopy.name
+            } else {
+                latestMp4File = mp4File
+                latestMp4DisplayName = baseDisplayName
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val baseStem = baseDisplayName.removeSuffix(".mp4")
+                val secSuffix = SimpleDateFormat("ss", Locale.US).format(Date())
+                val candidates = listOf(
+                    baseDisplayName,
+                    "$baseStem (2).mp4",
+                    "$baseStem (3).mp4",
+                    "$baseStem-$secSuffix.mp4"
+                )
+                var lastError: String? = null
+                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+                for (candidateName in candidates) {
+                    var insertedUri: Uri? = null
+                    val attempt = runCatching {
+                        val nowSec = System.currentTimeMillis() / 1000L
+                        val values = ContentValues().apply {
+                            put(MediaStore.Video.Media.DISPLAY_NAME, candidateName)
+                            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ConveyorBelt")
+                            put(MediaStore.Video.Media.IS_PENDING, 1)
+                            put(MediaStore.Video.Media.DATE_ADDED, nowSec)
+                            put(MediaStore.Video.Media.DATE_MODIFIED, nowSec)
+                        }
+                        val uri = contentResolver.insert(collection, values)
+                            ?: contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: throw IOException("MediaStore.insert returned null for $candidateName")
+                        insertedUri = uri
+
+                        val bytesCopied = contentResolver.openOutputStream(uri)?.use { out ->
+                            mp4File.inputStream().use { inp ->
+                                val n = inp.copyTo(out)
+                                out.flush()
+                                n
+                            }
+                        } ?: throw IOException("MediaStore.openOutputStream returned null for $candidateName")
+
+                        if (bytesCopied <= 0L) {
+                            throw IOException("Zero bytes written to MediaStore for $candidateName")
+                        }
+
+                        val clearPending = ContentValues().apply {
+                            put(MediaStore.Video.Media.IS_PENDING, 0)
+                        }
+                        contentResolver.update(uri, clearPending, null, null)
+                        candidateName
+                    }
+
+                    if (attempt.isSuccess) {
+                        val savedName = attempt.getOrThrow()
+                        latestMp4DisplayName = savedName
+                        return@withContext GallerySaveResult(
+                            savedPath = "Movies/ConveyorBelt/$savedName",
+                            savedToGallery = true,
+                            finalDisplayName = savedName
+                        )
+                    } else {
+                        lastError = attempt.exceptionOrNull()?.message ?: "MediaStore write failed"
+                        insertedUri?.let { staleUri ->
+                            runCatching { contentResolver.delete(staleUri, null, null) }
+                        }
+                    }
+                }
+
+                // Fallback to app-specific external Movies directory (always writable without runtime permissions)
+                val extMovies = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+                    ?.let { File(it, "ConveyorBelt").apply { mkdirs() } }
+                if (extMovies != null) {
+                    val fallbackDest = runCatching {
+                        val dest = uniqueTargetFile(extMovies, baseDisplayName)
+                        mp4File.inputStream().use { inp ->
+                            dest.outputStream().use { out ->
+                                inp.copyTo(out)
+                                out.flush()
+                            }
+                        }
+                        dest
+                    }.getOrNull()
+                    if (fallbackDest != null && fallbackDest.exists()) {
+                        return@withContext GallerySaveResult(
+                            savedPath = fallbackDest.absolutePath,
+                            savedToGallery = false,
+                            finalDisplayName = fallbackDest.name,
+                            error = lastError
+                        )
+                    }
+                }
+
+                return@withContext GallerySaveResult(
+                    savedPath = persistentCopy?.absolutePath ?: mp4File.absolutePath,
+                    savedToGallery = false,
+                    finalDisplayName = baseDisplayName,
+                    error = lastError
+                )
+            } else {
+                val extMovies = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+                    ?.let { File(it, "ConveyorBelt").apply { mkdirs() } }
+                val dest = if (extMovies != null) {
+                    val target = uniqueTargetFile(extMovies, baseDisplayName)
+                    runCatching {
+                        mp4File.inputStream().use { inp ->
+                            target.outputStream().use { out ->
+                                inp.copyTo(out)
+                                out.flush()
+                            }
+                        }
+                        MediaScannerConnection.scanFile(
+                            this@MainActivity,
+                            arrayOf(target.absolutePath),
+                            arrayOf("video/mp4"),
+                            null
+                        )
+                        target
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                val finalFile = dest ?: persistentCopy ?: mp4File
+                return@withContext GallerySaveResult(
+                    savedPath = finalFile.absolutePath,
+                    savedToGallery = dest != null,
+                    finalDisplayName = finalFile.name
+                )
+            }
+        }
 
     inner class StudioBridge {
 
@@ -510,8 +719,8 @@ class MainActivity : AppCompatActivity() {
                         progress(pct, "MediaCodec Mastering", msg)
                     }
 
-                    latestMp4File = outMp4
-                    val galleryPath = saveMp4ToGallery(outMp4, "ConveyorBelt_$jobId.mp4")
+                    val targetDisplayName = buildVideoFileName(plan.deckTitle)
+                    val saveResult = saveMp4ToGallery(outMp4, targetDisplayName)
                     workDir.deleteRecursively()
 
                     emitJsEvent("render_complete", JSONObject().apply {
@@ -519,7 +728,10 @@ class MainActivity : AppCompatActivity() {
                         put("video_url", "https://appassets.androidplatform.net/renders/${outMp4.name}")
                         put("duration_sec", totalDur)
                         put("slide_count", total)
-                        put("saved_path", galleryPath ?: outMp4.name)
+                        put("saved_path", saveResult.savedPath)
+                        put("filename", saveResult.finalDisplayName)
+                        put("saved_to_gallery", saveResult.savedToGallery)
+                        saveResult.error?.let { put("gallery_error", it) }
                     })
                 } catch (t: Throwable) {
                     workDir.deleteRecursively()
@@ -528,6 +740,16 @@ class MainActivity : AppCompatActivity() {
                         put("error", "${t.javaClass.simpleName}: ${t.message ?: "On-device render failed."}")
                     })
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveLatestVideoAs() {
+            val file = latestMp4File ?: return
+            if (!file.exists()) return
+            val suggested = latestMp4DisplayName.ifBlank { file.name }
+            runOnUiThread {
+                saveVideoLauncher.launch(suggested)
             }
         }
 
@@ -544,6 +766,7 @@ class MainActivity : AppCompatActivity() {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "video/mp4"
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, latestMp4DisplayName.removeSuffix(".mp4"))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(Intent.createChooser(intent, "Share Presentation Video"))

@@ -200,6 +200,7 @@ class RenderJob:
     message: str = "Waiting to start..."
     logs: list[str] = field(default_factory=list)
     video_url: Optional[str] = None
+    download_filename: Optional[str] = None
     duration_sec: Optional[float] = None
     error: Optional[str] = None
     created_at: float = field(default_factory=time.time)
@@ -221,6 +222,7 @@ class RenderJob:
             "message": self.message,
             "logs": self.logs[-30:],
             "video_url": self.video_url,
+            "download_filename": self.download_filename,
             "duration_sec": self.duration_sec,
             "error": self.error,
         }
@@ -438,6 +440,7 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
         intro_dur = duration_for_style(effective_style) if intro_mp4 else 0.0
         total_dur = sum(r.duration_sec + 0.55 for r in audio_results) + intro_dur
         job.duration_sec = round(total_dur, 1)
+        job.download_filename = _build_video_filename(req.plan.deck_title)
         job.video_url = f"/api/videos/{job.job_id}.mp4"
         job.status = "completed"
         job.log(f"Render complete! Final MP4 ({job.duration_sec:.1f}s) is ready.", 100, "Completed")
@@ -542,14 +545,32 @@ async def api_render_events(job_id: str) -> StreamingResponse:
     )
 
 
+def _build_video_filename(deck_title: str) -> str:
+    cleaned = "".join(" " if (c in '\\/:*?"<>|' or ord(c) < 32) else c for c in (deck_title or ""))
+    cleaned = " ".join(cleaned.split()).strip(" .")[:64].strip(" .") or "Conveyor Belt"
+    stamp = time.strftime("%Y %m %d %H %M")
+    return f"{cleaned} {stamp}.mp4"
+
+
 @app.get("/api/videos/{job_id}.mp4")
-async def api_get_video(job_id: str, download: int = Query(default=0)) -> FileResponse:
+async def api_get_video(
+    job_id: str,
+    download: int = Query(default=0),
+    filename: str = Query(default=""),
+) -> FileResponse:
     safe_id = "".join(c for c in job_id if c.isalnum() or c in ("-", "_"))
     video_path = RENDERS_DIR / f"{safe_id}.mp4"
     if not video_path.exists():
         raise HTTPException(status_code=404, detail="Video file not found.")
 
+    job = JOBS.get(safe_id)
+    raw_name = filename.strip() or (job.download_filename if job and job.download_filename else f"Conveyor Belt {time.strftime('%Y %m %d %H %M')}.mp4")
+    safe_name = "".join(" " if (c in '\\/:*?"<>|\r\n\t' or ord(c) < 32) else c for c in raw_name)
+    safe_name = " ".join(safe_name.split()).strip(" .")
+    if not safe_name.lower().endswith(".mp4"):
+        safe_name = f"{safe_name}.mp4"
+
     headers = {}
     if download:
-        headers["Content-Disposition"] = f'attachment; filename="conveyor_belt_{safe_id}.mp4"'
+        headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
     return FileResponse(video_path, media_type="video/mp4", headers=headers)

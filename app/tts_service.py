@@ -490,50 +490,73 @@ async def synthesize_with_gemini_tts(
         "https://generativelanguage.googleapis.com/v1beta/models/"
         f"gemini-2.5-flash-preview-tts:generateContent?key={resolved_key}"
     )
-    payload = {
-        "contents": [{"parts": [{"text": spoken_prompt}]}],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {
-                "voiceConfig": {
-                    "prebuiltVoiceConfig": {
-                        "voiceName": voice_name,
-                    }
-                }
-            },
-        },
-    }
+    prompt_templates = [
+        f"Read aloud naturally:\n{spoken_prompt}",
+        f"Say verbatim:\n{spoken_prompt}",
+        spoken_prompt,
+    ]
 
     def _call_and_decode() -> tuple[bytes, int, bool]:
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {err_body[:240]}") from exc
+        last_err: Optional[Exception] = None
+        for idx, candidate_prompt in enumerate(prompt_templates):
+            payload = {
+                "contents": [{"role": "user", "parts": [{"text": candidate_prompt}]}],
+                "generationConfig": {
+                    "temperature": 1.0,
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {
+                            "prebuiltVoiceConfig": {
+                                "voiceName": voice_name,
+                            }
+                        }
+                    },
+                },
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": resolved_key,
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                if exc.code == 400 and ("generate text" in err_body.lower() or "tts" in err_body.lower()) and idx < len(prompt_templates) - 1:
+                    last_err = RuntimeError(f"Gemini TTS HTTP 400: {err_body[:200]}")
+                    continue
+                raise RuntimeError(f"Gemini TTS HTTP {exc.code}: {err_body[:240]}") from exc
 
-        candidates = body.get("candidates") or []
-        parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-        inline = None
-        for part in parts:
-            if "inlineData" in part and part["inlineData"].get("data"):
-                inline = part["inlineData"]
-                break
-        if not inline:
-            raise RuntimeError("Gemini TTS returned no inline audio data.")
+            candidates = body.get("candidates") or []
+            cand0 = candidates[0] if candidates else {}
+            finish_reason = str(cand0.get("finishReason") or "")
+            parts = (cand0.get("content") or {}).get("parts") or []
+            inline = None
+            for part in parts:
+                if isinstance(part, dict) and "inlineData" in part and part["inlineData"].get("data"):
+                    inline = part["inlineData"]
+                    break
+            if inline:
+                raw_bytes = base64.b64decode(inline["data"])
+                mime = str(inline.get("mimeType") or "audio/L16;rate=24000")
+                rate_match = re.search(r"rate=(\d+)", mime)
+                sample_rate = int(rate_match.group(1)) if rate_match else 24000
+                is_wav = len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE"
+                return raw_bytes, sample_rate, is_wav
 
-        raw_bytes = base64.b64decode(inline["data"])
-        mime = str(inline.get("mimeType") or "audio/L16;rate=24000")
-        rate_match = re.search(r"rate=(\d+)", mime)
-        sample_rate = int(rate_match.group(1)) if rate_match else 24000
-        is_wav = len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE"
-        return raw_bytes, sample_rate, is_wav
+            block_reason = str((body.get("promptFeedback") or {}).get("blockReason") or "")
+            if block_reason:
+                raise RuntimeError(f"Gemini TTS blocked ({block_reason}) on voice {voice_name}.")
+            last_err = RuntimeError(f"Gemini TTS ({voice_name}) returned no audio ({finish_reason or 'empty parts'}).")
+            if idx < len(prompt_templates) - 1:
+                continue
+
+        raise (last_err or RuntimeError(f"Gemini TTS ({voice_name}) returned no audio."))
 
     raw_bytes, sample_rate, is_wav = await asyncio.to_thread(_call_and_decode)
 

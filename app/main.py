@@ -349,61 +349,38 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             s.slide_number = i
 
         # Step 1: Synthesize TTS audio with strict voice consistency
-        # If premium/Gemini TTS fails mid-deck, notify in logs, switch to free edge-tts, and restart from Slide 1
+        # Step 1: Synthesize TTS audio strictly with the selected voice (no silent fallback)
         is_gemini = req.tts_provider == "gemini" or (req.voice or "").strip().startswith("gemini:")
         use_premium = (not is_gemini) and (req.use_premium_voice or (req.tts_provider == "gcp"))
         active_provider = "gemini" if is_gemini else ("gcp" if use_premium else "edge")
         active_voice = req.voice or ("gemini:Kore" if is_gemini else "en-US-ChristopherNeural")
-        fallback_applied = False
+        mode_label = (
+            "Gemini Studio AI TTS"
+            if active_provider == "gemini"
+            else ("Premium GCP TTS" if active_provider == "gcp" else "Free Edge-TTS Drafting")
+        )
         audio_results: list[SlideAudioResult] = []
-
-        while True:
-            audio_results.clear()
-            mode_label = (
-                "Gemini Studio AI TTS"
-                if active_provider == "gemini"
-                else ("Premium GCP TTS" if active_provider == "gcp" else "Free Edge-TTS Drafting")
+        job.log(f"Synthesizing narration for {total} slides ({mode_label} · {active_voice})...", 5, "TTS Narration")
+        for idx, slide in enumerate(slides, start=1):
+            mp3_path = audio_dir / f"slide_{idx:03d}.mp3"
+            try:
+                res = await synthesize_slide_audio(
+                    text=slide.narration_script,
+                    voice=active_voice,
+                    output_mp3=mp3_path,
+                    provider=active_provider,
+                    use_premium_voice=(active_provider == "gcp"),
+                    api_key=req.api_key,
+                )
+            except Exception as exc:
+                raise RuntimeError(f"[{mode_label} · {active_voice}] failed on Slide {idx}/{total}: {exc}") from exc
+            audio_results.append(res)
+            pct = 5 + int((idx / total) * 40)
+            job.log(
+                f"Audio ready for Slide {idx}/{total} ({res.duration_sec:.1f}s)",
+                pct,
+                "TTS Narration",
             )
-            job.log(f"Synthesizing narration for {total} slides ({mode_label} · {active_voice})...", 5, "TTS Narration")
-            failed_idx = -1
-            fail_err = ""
-            for idx, slide in enumerate(slides, start=1):
-                mp3_path = audio_dir / f"slide_{idx:03d}.mp3"
-                try:
-                    res = await synthesize_slide_audio(
-                        text=slide.narration_script,
-                        voice=active_voice,
-                        output_mp3=mp3_path,
-                        provider=active_provider,
-                        use_premium_voice=(active_provider == "gcp"),
-                        api_key=req.api_key,
-                    )
-                except Exception as exc:
-                    failed_idx = idx
-                    fail_err = str(exc)
-                    break
-                audio_results.append(res)
-                pct = 5 + int((idx / total) * 40)
-                job.log(
-                    f"Audio ready for Slide {idx}/{total} ({res.duration_sec:.1f}s)",
-                    pct,
-                    "TTS Narration",
-                )
-
-            if failed_idx == -1:
-                break
-            if not fallback_applied and (active_provider != "edge" or active_voice != "en-US-ChristopherNeural"):
-                fallback_applied = True
-                active_provider = "edge"
-                use_premium = False
-                active_voice = "en-US-ChristopherNeural"
-                job.log(
-                    f"Voice failed on Slide {failed_idx} ({fail_err}). Switching to {active_voice} and restarting from Slide 1 so all slides match.",
-                    5,
-                    "Voice Fallback (Restarting)",
-                )
-            else:
-                raise RuntimeError(f"TTS failed on Slide {failed_idx}: {fail_err}")
 
         # Step 2: Render 1920x1080 progressive 3-beat slide PNGs via Playwright (45% -> 75%)
         job.log("Capturing dynamic Setup / Tension / Flip slide states...", 48, "Slide Capture")

@@ -235,7 +235,13 @@
 
         <div id="prog-wrap" class="hidden" style="margin-top:14px;">
           <div class="head-row"><strong id="p-stage">Starting...</strong><span class="mono" id="p-pct">0%</span></div>
+          <div id="render-voice-badge" class="mono" style="margin:6px 0 8px;color:var(--accent);font-size:12px;"></div>
           <div class="prog-track"><div class="prog-fill" id="p-fill"></div></div>
+          <div id="slide1-check-bar" class="hidden row" style="margin-top:10px;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid rgba(52,211,153,0.35);border-radius:10px;background:rgba(16,185,129,0.08);">
+            <span id="slide1-voice-lbl" style="font-size:12px;color:var(--ok);">Slide 1 Voice Ready</span>
+            <button type="button" class="btn btn-s btn-sm" id="btn-listen-slide1" style="padding:6px 10px;">Listen Slide 1</button>
+          </div>
+          <div id="render-err-box" class="hidden" style="margin-top:10px;padding:10px 12px;border:1px solid rgba(248,113,113,0.5);border-radius:10px;background:rgba(239,68,68,0.12);color:#fecaca;font-size:12px;line-height:1.45;"></div>
           <div class="log" id="p-log"></div>
         </div>
       </div>
@@ -826,8 +832,17 @@
       } else {
         toast(d.error || 'Aha sound preview skipped.');
       }
+    } else if (ev.type === 'slide1_voice_ready') {
+      const bar = $('slide1-check-bar');
+      if (bar) {
+        bar.classList.remove('hidden');
+        if ($('slide1-voice-lbl')) {
+          $('slide1-voice-lbl').textContent = `✓ Slide 1 Audio Ready (${d.voice_label || state.voice})`;
+        }
+        state.slide1PreviewUrl = d.audio_url || '';
+      }
     } else if (ev.type === 'voice_fallback') {
-      toast(d.message || 'Voice changed — restarting narration from Slide 1 for consistency.');
+      toast(d.message || 'Voice notice.');
     } else if (ev.type === 'bgm_selected') {
       if (d.ok) {
         state.hasBgm = true;
@@ -889,7 +904,12 @@
         }
       } else {
         const errMsg = d.error || 'Render failed.';
-        $('p-stage').textContent = 'Render Failed';
+        $('p-stage').textContent = 'Render Stopped';
+        const errBox = $('render-err-box');
+        if (errBox) {
+          errBox.textContent = errMsg;
+          errBox.classList.remove('hidden');
+        }
         state.logs.push('ERROR: ' + errMsg);
         $('p-log').textContent = state.logs.slice(-24).join('\n');
         $('p-log').scrollTop = $('p-log').scrollHeight;
@@ -1177,13 +1197,28 @@
       updateBgmPlanPreview();
     };
   }
+  if ($('btn-listen-slide1')) {
+    $('btn-listen-slide1').onclick = () => {
+      if (!state.slide1PreviewUrl) return;
+      const aud = $('aud-player');
+      aud.src = `${state.slide1PreviewUrl}?t=${Date.now()}`;
+      aud.play().catch(() => toast('Tap again to play Slide 1 audio.'));
+    };
+  }
   $('btn-render').onclick = () => {
     state.logs = [];
+    state.slide1PreviewUrl = '';
+    const chosenVoice = $('voice-sel').value || state.voice || 'edge:en-US-ChristopherNeural';
+    const chosenVoiceText = ($('voice-sel').selectedOptions && $('voice-sel').selectedOptions[0] && $('voice-sel').selectedOptions[0].textContent) || chosenVoice;
+    const rawKey = ($('set-key') && $('set-key').value) || '';
+    if ($('slide1-check-bar')) $('slide1-check-bar').classList.add('hidden');
+    if ($('render-err-box')) $('render-err-box').classList.add('hidden');
+    if ($('render-voice-badge')) $('render-voice-badge').textContent = `Locked Narrator: ${chosenVoiceText}`;
     $('prog-wrap').classList.remove('hidden');
     $('btn-render').disabled = true; $('btn-render').textContent = 'Rendering On Device...';
     AndroidStudio.startOnDeviceRender(
       JSON.stringify(state.plan),
-      $('voice-sel').value || 'edge:en-US-ChristopherNeural',
+      chosenVoice,
       state.theme,
       $('in-caps').checked,
       Number($('in-xf').value),
@@ -1191,7 +1226,7 @@
       Number($('in-bgm-vol').value) / 100,
       ($('aha-sel') && $('aha-sel').value) || state.ahaSfx || 'chime',
       ($('bgm-fit-sel') && $('bgm-fit-sel').value) || state.bgmFitMode || 'smart',
-      ($('set-key') && $('set-key').value) || ''
+      rawKey
     );
   };
   $('btn-preview-intro').onclick = () => {

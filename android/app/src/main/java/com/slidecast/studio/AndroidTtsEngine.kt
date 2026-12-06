@@ -480,21 +480,30 @@ class AndroidTtsEngine(context: Context) {
         check(ready.await()) { "Android Text-to-Speech engine failed to initialize on this device." }
 
         val ranked = rankedEnglishVoices()
+        val explicitRequested = voiceId.isNotBlank() && voiceId != "default"
         val requestedVoice = when {
-            voiceId.isNotBlank() && voiceId != "default" -> tts.voices?.firstOrNull { it.name == voiceId }
+            explicitRequested -> tts.voices?.firstOrNull { it.name == voiceId }
+                ?: ranked.firstOrNull()
             else -> ranked.firstOrNull()
         }
 
         val cleaned = normalizeForSpeech(text)
         outWav.parentFile?.mkdirs()
 
-        // Try requested voice first (e.g. Google HD WaveNet *-network); if offline/timeout, auto-fallback to best local voice
         val primaryAttempt = runCatching {
             synthesizeWithVoice(cleaned, requestedVoice, outWav)
         }
-        val wav = primaryAttempt.getOrElse {
-            val offlineFallback = ranked.firstOrNull { !it.isNetworkConnectionRequired }
-            synthesizeWithVoice(cleaned, offlineFallback, outWav)
+        val wav = if (explicitRequested && requestedVoice != null && requestedVoice.name == voiceId) {
+            primaryAttempt.getOrElse { err ->
+                throw RuntimeException(
+                    "Selected Google/Android voice '${requestedVoice.name}' failed (${err.message ?: "unavailable"})."
+                )
+            }
+        } else {
+            primaryAttempt.getOrElse {
+                val offlineFallback = ranked.firstOrNull { !it.isNetworkConnectionRequired }
+                synthesizeWithVoice(cleaned, offlineFallback, outWav)
+            }
         }
 
         val cues = buildProportionalCues(text.replace(Regex("\\s+"), " ").trim(), wav.durationSec)

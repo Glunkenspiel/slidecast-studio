@@ -277,7 +277,7 @@ Keep slide_number = ${slide.slideNumber}.
             while (ttsRequestTimestamps.isNotEmpty() && now - ttsRequestTimestamps.first() > 62_000L) {
                 ttsRequestTimestamps.removeFirst()
             }
-            if (ttsRequestTimestamps.size >= 8) {
+            if (ttsRequestTimestamps.size >= 9) {
                 val oldest = ttsRequestTimestamps.first()
                 (62_500L - (now - oldest)).coerceIn(0L, 62_500L)
             } else {
@@ -286,7 +286,7 @@ Keep slide_number = ${slide.slideNumber}.
         }
         if (waitMs > 500L) {
             val sec = ((waitMs + 999L) / 1000L)
-            onStatus?.invoke("Pacing Gemini TTS (~${sec}s) to stay within Tier 1 10 RPM preview quota...")
+            onStatus?.invoke("Pacing Gemini TTS (~${sec}s) to stay within Tier 1 RPM quota...")
             kotlinx.coroutines.delay(waitMs)
         }
         synchronized(ttsRequestTimestamps) {
@@ -301,19 +301,20 @@ Keep slide_number = ${slide.slideNumber}.
         outWav: java.io.File,
         onStatus: ((String) -> Unit)? = null
     ): SynthesizedAudio = withContext(Dispatchers.IO) {
-        require(apiKey.isNotBlank()) { "Gemini Studio voices require a Gemini API Key in API Settings (or select Edge Neural HD)." }
+        val trimmedKey = apiKey.trim()
+        require(trimmedKey.isNotBlank()) { "Gemini Studio voices require a Gemini API Key in Settings." }
 
         val cleanText = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "Thank you for watching." }
         val model = "gemini-2.5-flash-preview-tts"
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$trimmedKey"
         val cleanVoice = voiceName.removePrefix("gemini:").ifBlank { "Kore" }
 
-        // Explicit TTS transcript framing prevents HTTP 400 "Model tried to generate text"
-        // when the slide script contains imperative verbs, greetings ("sup"), or questions.
+        // Crisp TTS transcript framing prevents HTTP 400 "Model tried to generate text"
+        // and finishReason="OTHER" while avoiding speaking prompt instructions aloud.
         val promptTemplates = listOf(
-            "Read the following script aloud verbatim as a calm documentary narrator, pausing naturally at ellipses (...): $cleanText",
-            "Read the following transcript aloud verbatim without answering or adding any extra words:\n```$cleanText```\nNow generate the audio for this transcript.",
-            "Audio transcript to read aloud verbatim: \"$cleanText\""
+            "Read aloud naturally:\n$cleanText",
+            "Say verbatim:\n$cleanText",
+            cleanText
         )
 
         var templateIdx = 0
@@ -321,7 +322,7 @@ Keep slide_number = ${slide.slideNumber}.
         var rawAudioBytes: ByteArray? = null
         var mimeType = "audio/L16;rate=24000"
 
-        for (attempt in 1..4) {
+        for (attempt in 1..5) {
             paceForTier1Rpm(onStatus)
             val promptText = promptTemplates[minOf(templateIdx, promptTemplates.lastIndex)]
             val body = JSONObject().apply {
@@ -330,6 +331,7 @@ Keep slide_number = ${slide.slideNumber}.
                     put("parts", JSONArray().put(JSONObject().put("text", promptText)))
                 }))
                 put("generationConfig", JSONObject().apply {
+                    put("temperature", 1.0)
                     put("responseModalities", JSONArray().put("AUDIO"))
                     put("speechConfig", JSONObject().apply {
                         put("voiceConfig", JSONObject().apply {
@@ -348,11 +350,16 @@ Keep slide_number = ${slide.slideNumber}.
                     readTimeout = 120_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("x-goog-api-key", trimmedKey)
                 }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
                 val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val responseText = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                val stream = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                val responseText = if (stream != null) {
+                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                } else {
+                    ""
+                }
                 conn.disconnect()
 
                 if (code !in 200..299) {
@@ -360,8 +367,15 @@ Keep slide_number = ${slide.slideNumber}.
                         JSONObject(responseText).getJSONObject("error").getString("message")
                     }.getOrDefault("HTTP $code")
 
-                    if (code == 400 && errMsg.contains("generate text", ignoreCase = true) && templateIdx < promptTemplates.lastIndex) {
+                    val isAuthOrKeyError = code == 401 || code == 403 ||
+                        (code == 400 && (errMsg.contains("API key", ignoreCase = true) || errMsg.contains("API_KEY", ignoreCase = true)))
+                    if (isAuthOrKeyError) {
+                        throw IllegalArgumentException("Gemini API key error (HTTP $code): $errMsg")
+                    }
+
+                    if (code == 400 && (errMsg.contains("generate text", ignoreCase = true) || errMsg.contains("TTS", ignoreCase = true)) && templateIdx < promptTemplates.lastIndex) {
                         templateIdx++
+                        onStatus?.invoke("Retrying Gemini TTS ($cleanVoice) with alternate transcript format...")
                         continue
                     }
                     if (code == 429) {
@@ -369,70 +383,86 @@ Keep slide_number = ${slide.slideNumber}.
                             errMsg.contains("daily", ignoreCase = true) ||
                             errMsg.contains("limit: 0", ignoreCase = true)
                         if (isDailyCap) {
-                            throw RuntimeException("Gemini TTS daily quota (RPD) reached: $errMsg")
+                            throw IllegalArgumentException("Gemini TTS daily quota reached: $errMsg")
                         }
-                        if (attempt < 4) {
+                        if (attempt < 5) {
                             val hintedMsgSec = Regex("retry in ([0-9.]+)s", RegexOption.IGNORE_CASE)
                                 .find(errMsg)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                             val hintedJsonSec = Regex("\"retryDelay\"\\s*:\\s*\"([0-9.]+)s\"", RegexOption.IGNORE_CASE)
                                 .find(responseText)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                             val bestHint = listOfNotNull(hintedMsgSec, hintedJsonSec).maxOrNull()?.toLong()
-                            val waitSec = (bestHint?.plus(2L) ?: (22L * attempt)).coerceIn(8L, 65L)
-                            onStatus?.invoke("Gemini TTS rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/4)...")
+                            val waitSec = (bestHint?.plus(2L) ?: (20L * attempt)).coerceIn(6L, 65L)
+                            onStatus?.invoke("Gemini TTS rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/5)...")
                             kotlinx.coroutines.delay(waitSec * 1_000L)
                             continue
                         }
                     }
-                    if (code >= 500 && attempt < 4) {
+                    if (code >= 500 && attempt < 5) {
                         val waitSec = (3L * attempt).coerceAtMost(12L)
                         onStatus?.invoke("Gemini TTS server busy (HTTP $code) — retrying in ${waitSec}s...")
                         kotlinx.coroutines.delay(waitSec * 1_000L)
                         continue
                     }
-                    throw RuntimeException("Gemini TTS HTTP $code: $errMsg")
+                    throw IllegalArgumentException("Gemini TTS HTTP $code ($cleanVoice): $errMsg")
                 }
 
-                val parts = JSONObject(responseText)
-                    .getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
+                val root = JSONObject(responseText)
+                val candidates = root.optJSONArray("candidates")
+                val cand = if (candidates != null && candidates.length() > 0) candidates.optJSONObject(0) else null
+                val finishReason = cand?.optString("finishReason", "") ?: ""
+                val content = cand?.optJSONObject("content")
+                val parts = content?.optJSONArray("parts")
 
                 var foundInline: JSONObject? = null
-                for (pIdx in 0 until parts.length()) {
-                    val part = parts.getJSONObject(pIdx)
-                    if (part.has("inlineData")) {
-                        foundInline = part.getJSONObject("inlineData")
-                        break
+                if (parts != null) {
+                    for (pIdx in 0 until parts.length()) {
+                        val part = parts.optJSONObject(pIdx) ?: continue
+                        if (part.has("inlineData")) {
+                            val inline = part.optJSONObject("inlineData")
+                            if (inline != null && inline.optString("data", "").isNotBlank()) {
+                                foundInline = inline
+                                break
+                            }
+                        }
                     }
                 }
                 if (foundInline == null) {
+                    val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason", "").orEmpty()
+                    if (blockReason.isNotBlank()) {
+                        throw IllegalArgumentException("Gemini TTS blocked ($blockReason) on voice $cleanVoice.")
+                    }
                     if (templateIdx < promptTemplates.lastIndex) {
                         templateIdx++
+                        onStatus?.invoke("Gemini TTS returned ${finishReason.ifBlank { "text/empty" }} — retrying format...")
                         continue
                     }
-                    throw RuntimeException("Gemini TTS returned text instead of audio.")
+                    if (attempt < 4) {
+                        onStatus?.invoke("Gemini TTS transient empty response (${finishReason.ifBlank { "OTHER" }}) — retrying...")
+                        kotlinx.coroutines.delay(2_000L)
+                        continue
+                    }
+                    throw IllegalArgumentException(
+                        "Gemini TTS ($cleanVoice) returned no audio (${finishReason.ifBlank { "empty parts" }})."
+                    )
                 }
-                val inlineData = foundInline
 
-                mimeType = inlineData.optString("mimeType", "audio/L16;rate=24000")
-                val b64 = inlineData.getString("data")
+                mimeType = foundInline.optString("mimeType", "audio/L16;rate=24000")
+                val b64 = foundInline.getString("data")
                 rawAudioBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
                 break
+            } catch (e: IllegalArgumentException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
-                if (e.message?.startsWith("Gemini TTS HTTP") == true) {
-                    throw e
-                }
-                if (attempt < 6) {
-                    val waitSec = (2L * attempt).coerceAtMost(10L)
-                    onStatus?.invoke("Gemini TTS network retry ($attempt/6) in ${waitSec}s...")
+                if (attempt < 5) {
+                    val waitSec = (2L * attempt).coerceAtMost(8L)
+                    onStatus?.invoke("Gemini TTS retry ($attempt/5) after ${e.message?.take(60)} in ${waitSec}s...")
                     kotlinx.coroutines.delay(waitSec * 1_000L)
                 }
             }
         }
 
-        val decoded = rawAudioBytes ?: throw (lastError ?: RuntimeException("Gemini TTS returned no audio."))
+        val decoded = rawAudioBytes ?: throw (lastError ?: RuntimeException("Gemini TTS ($cleanVoice) returned no audio."))
         val isWavHeader = decoded.size >= 12 &&
             String(decoded, 0, 4, Charsets.US_ASCII) == "RIFF" &&
             String(decoded, 8, 4, Charsets.US_ASCII) == "WAVE"

@@ -771,96 +771,65 @@ class MainActivity : AppCompatActivity() {
                     val slides = plan.slides
                     val total = slides.size
 
-                    // 1. Synthesize narration for all slides with strict voice consistency:
-                    //    - Gemini Studio TTS uses 1 single request/slide (fits under Tier 1 10 RPM cap)
-                    //    - If Gemini hits quota/rate limits, falls back cleanly to free Edge Neural HD first,
-                    //      then Android Google Neural if offline.
-                    var activeVoiceId = voiceId
-                    val triedFallbacks = mutableSetOf<String>()
+                    // 1. Synthesize narration strictly with the user-selected voice (no silent fallback
+                    //    to a different voice). Fail fast with the real error and emit Slide 1 audio
+                    //    immediately so the user can verify the active voice within seconds.
+                    val useEdgeTts = voiceId.startsWith("edge:")
+                    val useGeminiTts = voiceId.startsWith("gemini:")
+                    val shortVoice = voiceId.removePrefix("gemini:").removePrefix("edge:")
+                    val ttsStageLabel = when {
+                        useEdgeTts -> "Edge Neural · $shortVoice"
+                        useGeminiTts -> "Gemini Studio AI · $shortVoice"
+                        else -> "Google / Android Neural · $shortVoice"
+                    }
                     val slideAudioClips = mutableListOf<SynthesizedAudio>()
 
-                    while (true) {
-                        slideAudioClips.clear()
-                        val useEdgeTts = activeVoiceId.startsWith("edge:")
-                        val useGeminiTts = activeVoiceId.startsWith("gemini:")
-                        val ttsStageLabel = when {
-                            useEdgeTts -> "Edge Neural TTS (Free HD)"
-                            useGeminiTts -> "Gemini Studio TTS (1-Call/Slide)"
-                            else -> "Google / Android Neural TTS"
-                        }
-                        progress(5, ttsStageLabel, "Synthesizing narration for $total slides...")
+                    progress(5, ttsStageLabel, "Locking voice: $ttsStageLabel · Synthesizing Slide 1/$total...")
 
-                        var failedSlideNum = -1
-                        var failureReason = ""
-
-                        for ((idx, slide) in slides.withIndex()) {
-                            val wavFile = File(workDir, "slide_${idx + 1}.wav")
-                            val curPct = 5 + (idx * 34 / total)
-                            val attempt = runCatching {
-                                if (useGeminiTts) {
-                                    require(apiKey.isNotBlank()) { "Gemini API Key is not set." }
-                                    AndroidTtsEngine.synthesizeSinglePassWithPauseDetection(
-                                        slide.narrationScript,
-                                        wavFile
-                                    ) { combinedText, targetWav ->
-                                        GeminiClient.synthesizeSpeech(apiKey, activeVoiceId, combinedText, targetWav) { waitMsg ->
-                                            progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
-                                        }
+                    for ((idx, slide) in slides.withIndex()) {
+                        val wavFile = File(workDir, "slide_${idx + 1}.wav")
+                        val curPct = 5 + (idx * 34 / total)
+                        val attempt = runCatching {
+                            if (useGeminiTts) {
+                                require(apiKey.isNotBlank()) { "Gemini API Key is not set in Settings." }
+                                AndroidTtsEngine.synthesizeSinglePassWithPauseDetection(
+                                    slide.narrationScript,
+                                    wavFile
+                                ) { combinedText, targetWav ->
+                                    GeminiClient.synthesizeSpeech(apiKey, voiceId, combinedText, targetWav) { waitMsg ->
+                                        progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
                                     }
-                                } else {
-                                    AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
-                                        when {
-                                            useEdgeTts -> {
-                                                EdgeTtsClient.synthesizeSpeech(activeVoiceId, segText, segWav)
-                                            }
-                                            else -> {
-                                                ttsEngine.synthesizeSlide(segText, activeVoiceId, segWav)
-                                            }
+                                }
+                            } else {
+                                AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
+                                    when {
+                                        useEdgeTts -> {
+                                            EdgeTtsClient.synthesizeSpeech(voiceId, segText, segWav)
+                                        }
+                                        else -> {
+                                            ttsEngine.synthesizeSlide(segText, voiceId, segWav)
                                         }
                                     }
                                 }
                             }
-                            if (attempt.isFailure) {
-                                failedSlideNum = idx + 1
-                                failureReason = attempt.exceptionOrNull()?.message ?: "TTS synthesis error"
-                                break
-                            }
-                            val clip = attempt.getOrThrow()
-                            slideAudioClips.add(clip)
-                            val pct = 5 + ((idx + 1) * 34 / total)
-                            progress(pct, ttsStageLabel, "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                         }
-
-                        if (failedSlideNum == -1) {
-                            break // All slides succeeded with the exact same voice!
+                        if (attempt.isFailure) {
+                            val errReason = attempt.exceptionOrNull()?.message ?: "TTS synthesis error"
+                            throw RuntimeException("[$ttsStageLabel] failed on Slide ${idx + 1}/$total: $errReason")
                         }
-
-                        val nextFallback = when {
-                            activeVoiceId.startsWith("gemini:") && !triedFallbacks.contains("edge") -> {
-                                triedFallbacks.add("edge")
-                                "edge:en-US-ChristopherNeural"
-                            }
-                            activeVoiceId != "default" && !triedFallbacks.contains("default") -> {
-                                triedFallbacks.add("default")
-                                "default"
-                            }
-                            else -> null
-                        }
-                        if (nextFallback != null) {
-                            val targetLabel = if (nextFallback.startsWith("edge:")) {
-                                "Edge Neural HD (Free Unlimited)"
-                            } else {
-                                "Google / Android Neural"
-                            }
-                            val notice = "Voice failed on Slide $failedSlideNum ($failureReason). Switching to $targetLabel fallback and restarting from Slide 1 so all slides match."
-                            progress(5, "Voice Fallback (Restarting)", notice)
-                            emitJsEvent("voice_fallback", JSONObject().apply {
-                                put("message", notice)
+                        val clip = attempt.getOrThrow()
+                        slideAudioClips.add(clip)
+                        if (idx == 0) {
+                            val previewFile = File(rendersDir, "slide1_preview.wav")
+                            runCatching { clip.wavFile.copyTo(previewFile, overwrite = true) }
+                            emitJsEvent("slide1_voice_ready", JSONObject().apply {
+                                put("audio_url", "https://appassets.androidplatform.net/renders/slide1_preview.wav")
+                                put("voice_label", ttsStageLabel)
+                                put("duration_sec", clip.durationSec)
                             })
-                            activeVoiceId = nextFallback
-                        } else {
-                            throw RuntimeException("Narration failed on Slide $failedSlideNum: $failureReason")
                         }
+                        val pct = 5 + ((idx + 1) * 34 / total)
+                        progress(pct, ttsStageLabel, "Voice ready ($ttsStageLabel) Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                     }
 
                     // 2. Hardware MediaCodec H.264 + AAC MP4 assembly using deterministic NativeSlideRenderer

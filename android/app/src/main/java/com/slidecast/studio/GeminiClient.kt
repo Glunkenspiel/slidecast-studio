@@ -258,7 +258,7 @@ Keep slide_number = ${slide.slideNumber}.
         var rawAudioBytes: ByteArray? = null
         var mimeType = "audio/L16;rate=24000"
 
-        for (attempt in 1..4) {
+        for (attempt in 1..6) {
             val promptText = promptTemplates[minOf(templateIdx, promptTemplates.lastIndex)]
             val body = JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().apply {
@@ -280,8 +280,8 @@ Keep slide_number = ${slide.slideNumber}.
             try {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 20_000
-                    readTimeout = 90_000
+                    connectTimeout = 25_000
+                    readTimeout = 120_000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 }
@@ -300,23 +300,25 @@ Keep slide_number = ${slide.slideNumber}.
                         templateIdx++
                         continue
                     }
-                    if (code == 429 && attempt < 4) {
+                    if (code == 429 && attempt < 6) {
                         val hintedSec = Regex("retry in ([0-9.]+)s", RegexOption.IGNORE_CASE)
                             .find(errMsg)
                             ?.groupValues
                             ?.getOrNull(1)
                             ?.toDoubleOrNull()
                             ?.toLong()
-                        val waitSec = (hintedSec?.plus(2L) ?: (14L * attempt)).coerceIn(8L, 45L)
-                        onStatus?.invoke("Gemini TTS free-tier rate limit — waiting ${waitSec}s...")
+                        val waitSec = (hintedSec?.plus(2L) ?: (12L * attempt)).coerceIn(6L, 65L)
+                        onStatus?.invoke("Gemini TTS rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/6)...")
                         kotlinx.coroutines.delay(waitSec * 1_000L)
                         continue
                     }
-                    if (code >= 500 && attempt < 4) {
-                        kotlinx.coroutines.delay(2_000L * attempt)
+                    if (code >= 500 && attempt < 6) {
+                        val waitSec = (3L * attempt).coerceAtMost(15L)
+                        onStatus?.invoke("Gemini TTS server busy (HTTP $code) — retrying in ${waitSec}s...")
+                        kotlinx.coroutines.delay(waitSec * 1_000L)
                         continue
                     }
-                    throw RuntimeException("Gemini TTS error: $errMsg")
+                    throw RuntimeException("Gemini TTS HTTP $code: $errMsg")
                 }
 
                 val parts = JSONObject(responseText)
@@ -348,10 +350,14 @@ Keep slide_number = ${slide.slideNumber}.
                 break
             } catch (e: Exception) {
                 lastError = e
-                if (e.message?.startsWith("Gemini TTS error:") == true) {
+                if (e.message?.startsWith("Gemini TTS HTTP") == true) {
                     throw e
                 }
-                if (attempt < 4) kotlinx.coroutines.delay(1_500L * attempt)
+                if (attempt < 6) {
+                    val waitSec = (2L * attempt).coerceAtMost(10L)
+                    onStatus?.invoke("Gemini TTS network retry ($attempt/6) in ${waitSec}s...")
+                    kotlinx.coroutines.delay(waitSec * 1_000L)
+                }
             }
         }
 

@@ -175,6 +175,19 @@
         </div>
 
         <div class="field">
+          <label>Aha Moment Sound Effect (Optional Cue on Reveal)</label>
+          <div class="row">
+            <select id="aha-sel" style="flex:1;">
+              <option value="chime">Soft Crystal Chime (Subtle)</option>
+              <option value="bulb_ding">Lightbulb Spark &amp; Ding</option>
+              <option value="warm_ding">Warm Brass Ding</option>
+              <option value="off">Off (Silent Reveal)</option>
+            </select>
+            <button type="button" class="btn btn-s btn-sm" id="btn-preview-aha">Preview</button>
+          </div>
+        </div>
+
+        <div class="field">
           <label><span>Background Music (Optional MP3)</span><span class="mono" id="bgm-lbl">None</span></label>
           <div class="row">
             <button type="button" class="btn btn-s btn-sm" id="btn-pick-bgm">Choose MP3</button>
@@ -269,7 +282,7 @@
 <script>
 (() => {
   const LAYOUTS = ['title','before-after-flip','threshold-radar','conductor-network','value-inversion','action-roadmap'];
-  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', logs: [] };
+  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', ahaSfx: 'chime', logs: [] };
   const $ = (id) => document.getElementById(id);
   const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
   const spokenWords = (s) => {
@@ -704,6 +717,9 @@
       $('set-model').value = d.model || 'gemini-3.5-flash';
       populateVoices(d.voices, d.recommended_voice);
       syncSplashSelects(d.splash_style || 'edison', false);
+      state.ahaSfx = d.aha_sfx || 'chime';
+      if ($('aha-sel')) $('aha-sel').value = state.ahaSfx;
+      if ($('btn-preview-aha')) $('btn-preview-aha').disabled = state.ahaSfx === 'off';
       applyInputMode(d.input_mode || 'api');
       if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
     } else if (ev.type === 'voices_updated') {
@@ -716,6 +732,18 @@
         aud.play().catch(() => {});
       } else {
         toast(d.error || 'Audition failed.');
+      }
+    } else if (ev.type === 'aha_preview_ready') {
+      if ($('btn-preview-aha')) {
+        $('btn-preview-aha').disabled = (state.ahaSfx === 'off');
+        $('btn-preview-aha').textContent = 'Preview';
+      }
+      if (d.ok && d.audio_url) {
+        const aud = $('aud-player');
+        aud.src = `${d.audio_url}?t=${Date.now()}`;
+        aud.play().catch(() => {});
+      } else {
+        toast(d.error || 'Aha sound preview skipped.');
       }
     } else if (ev.type === 'voice_fallback') {
       toast(d.message || 'Voice changed — restarting narration from Slide 1 for consistency.');
@@ -918,6 +946,22 @@
 
   $('splash-sel').onchange = (e) => syncSplashSelects(e.target.value, true);
   $('set-splash').onchange = (e) => syncSplashSelects(e.target.value, true);
+  if ($('aha-sel')) {
+    $('aha-sel').onchange = (e) => {
+      state.ahaSfx = e.target.value || 'chime';
+      if ($('btn-preview-aha')) $('btn-preview-aha').disabled = state.ahaSfx === 'off';
+      if (AndroidStudio.saveAhaSfx) AndroidStudio.saveAhaSfx(state.ahaSfx);
+    };
+  }
+  if ($('btn-preview-aha')) {
+    $('btn-preview-aha').onclick = () => {
+      const style = ($('aha-sel') && $('aha-sel').value) || state.ahaSfx || 'chime';
+      if (style === 'off') return toast('Aha Moment Sound is Off.');
+      $('btn-preview-aha').disabled = true;
+      $('btn-preview-aha').textContent = '...';
+      AndroidStudio.previewAhaSfx(style);
+    };
+  }
 
   $('btn-replay-top').onclick = () => {
     if (state.splash === 'none') {
@@ -1018,7 +1062,8 @@
       $('in-caps').checked,
       Number($('in-xf').value),
       $('splash-sel').value || 'edison',
-      Number($('in-bgm-vol').value) / 100
+      Number($('in-bgm-vol').value) / 100,
+      ($('aha-sel') && $('aha-sel').value) || state.ahaSfx || 'chime'
     );
   };
   $('btn-preview-intro').onclick = () => {

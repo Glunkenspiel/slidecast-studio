@@ -247,6 +247,19 @@
               </div>
 
               <div class="field">
+                <label for="render-aha-select">Aha Moment Sound Effect (Optional Cue on Reveal)</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <select id="render-aha-select" style="flex:1;">
+                    <option value="chime">Soft Crystal Chime (Subtle)</option>
+                    <option value="bulb_ding">Lightbulb Spark &amp; Ding</option>
+                    <option value="warm_ding">Warm Brass Ding</option>
+                    <option value="off">Off (Silent Reveal)</option>
+                  </select>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-preview-aha">Preview</button>
+                </div>
+              </div>
+
+              <div class="field">
                 <label for="render-bgm-file">
                   Background Music (Optional MP3)
                   <span class="mono-meta" id="bgm-status-label">None</span>

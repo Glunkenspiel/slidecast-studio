@@ -382,6 +382,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveAhaSfx(style: String) {
+            val clean = IntroSplashGenerator.normalizeAhaSfxStyle(style)
+            prefs.edit().putString("aha_sfx", clean).apply()
+        }
+
+        @JavascriptInterface
+        fun previewAhaSfx(style: String) {
+            val clean = IntroSplashGenerator.normalizeAhaSfxStyle(style)
+            prefs.edit().putString("aha_sfx", clean).apply()
+            if (clean == "off") {
+                emitJsEvent("aha_preview_ready", JSONObject().apply {
+                    put("ok", false)
+                    put("error", "Aha sound effect is turned Off.")
+                })
+                return
+            }
+            scope.launch(Dispatchers.IO) {
+                val outWav = File(rendersDir, "aha_preview_$clean.wav")
+                IntroSplashGenerator.writeAhaSfxWav(clean, outWav)
+                emitJsEvent("aha_preview_ready", JSONObject().apply {
+                    put("ok", true)
+                    put("style", clean)
+                    put("audio_url", "https://appassets.androidplatform.net/renders/${outWav.name}")
+                })
+            }
+        }
+
+        @JavascriptInterface
         fun loadInitAsync() {
             scope.launch {
                 val apiKey = prefs.getString("gemini_api_key", "") ?: ""
@@ -389,6 +417,9 @@ class MainActivity : AppCompatActivity() {
                 val savedDeck = prefs.getString("saved_deck", null)
                 val splashStyle = IntroSplashGenerator.normalizeStyle(
                     prefs.getString("splash_style", IntroSplashGenerator.DEFAULT_STYLE)
+                )
+                val ahaSfx = IntroSplashGenerator.normalizeAhaSfxStyle(
+                    prefs.getString("aha_sfx", "chime")
                 )
                 val defaultMode = if (apiKey.isNotBlank()) "api" else "json"
                 val inputMode = prefs.getString("input_mode", defaultMode) ?: defaultMode
@@ -401,6 +432,7 @@ class MainActivity : AppCompatActivity() {
                     put("has_saved_deck", !savedDeck.isNullOrBlank())
                     put("splash_styles", IntroSplashGenerator.catalogJson())
                     put("splash_style", splashStyle)
+                    put("aha_sfx", ahaSfx)
                     put("input_mode", if (inputMode == "json") "json" else "api")
                 }
                 emitJsEvent("init", payload)
@@ -608,11 +640,16 @@ class MainActivity : AppCompatActivity() {
             burnCaptions: Boolean,
             crossfadeSec: Double,
             splashStyle: String,
-            bgmVolume: Double
+            bgmVolume: Double,
+            ahaSfxStyle: String = "chime"
         ) {
             val apiKey = prefs.getString("gemini_api_key", "") ?: ""
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
-            prefs.edit().putString("splash_style", cleanSplash).apply()
+            val cleanAha = IntroSplashGenerator.normalizeAhaSfxStyle(ahaSfxStyle)
+            prefs.edit()
+                .putString("splash_style", cleanSplash)
+                .putString("aha_sfx", cleanAha)
+                .apply()
 
             scope.launch {
                 val jobId = UUID.randomUUID().toString().take(8)
@@ -714,7 +751,8 @@ class MainActivity : AppCompatActivity() {
                         crossfadeSec = crossfadeSec,
                         splashStyle = cleanSplash,
                         bgmFile = selectedBgmFile,
-                        bgmVolume = bgmVolume.toFloat().coerceIn(0f, 1f)
+                        bgmVolume = bgmVolume.toFloat().coerceIn(0f, 1f),
+                        ahaSfxStyle = cleanAha
                     ) { pct, msg ->
                         progress(pct, "MediaCodec Mastering", msg)
                     }

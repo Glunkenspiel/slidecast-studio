@@ -32,6 +32,7 @@
     slideTheme: 'obsidian',
     plan: null, // { deck_title, slides: [...] }
     splashStyle: localStorage.getItem('slidecast_splash_style') || 'edison',
+    ahaSfx: localStorage.getItem('slidecast_aha_sfx') || 'chime',
     bgmId: null,
     bgmVolume: 0.16,
     apiKey: localStorage.getItem('slidecast_gemini_key') || '',
@@ -156,6 +157,8 @@
     $('setting-model').value = state.model;
     if ($('setting-splash-select')) $('setting-splash-select').value = state.splashStyle;
     if ($('render-splash-select')) $('render-splash-select').value = state.splashStyle;
+    if ($('render-aha-select')) $('render-aha-select').value = state.ahaSfx;
+    if ($('btn-preview-aha')) $('btn-preview-aha').disabled = state.ahaSfx === 'off';
 
     try {
       const res = await fetch('/api/health');
@@ -767,6 +770,7 @@
           crossfade_seconds: Number($('render-crossfade').value),
           include_intro: chosenSplash !== 'none',
           splash_style: chosenSplash,
+          aha_sfx: ($('render-aha-select') && $('render-aha-select').value) || state.ahaSfx || 'chime',
           bgm_id: state.bgmId,
           bgm_volume: state.bgmVolume,
         }),
@@ -894,6 +898,38 @@
     $('btn-download-mp4').href = `/api/intro-preview.mp4?style=${encodeURIComponent(style)}`;
     $('video-meta-info').textContent = `Conveyor Belt Splash (${style}) · 1920×1080 + Stereo Jingle`;
   });
+
+  if ($('render-aha-select')) {
+    $('render-aha-select').addEventListener('change', (e) => {
+      state.ahaSfx = e.target.value || 'chime';
+      localStorage.setItem('slidecast_aha_sfx', state.ahaSfx);
+      if ($('btn-preview-aha')) $('btn-preview-aha').disabled = state.ahaSfx === 'off';
+    });
+  }
+
+  if ($('btn-preview-aha')) {
+    $('btn-preview-aha').addEventListener('click', () => {
+      const style = ($('render-aha-select') && $('render-aha-select').value) || state.ahaSfx || 'chime';
+      if (style === 'off') {
+        showToast('Aha Moment Sound is set to Off.', 'info');
+        return;
+      }
+      const btn = $('btn-preview-aha');
+      btn.disabled = true;
+      btn.textContent = '...';
+      const aud = new Audio(`/api/aha-preview.wav?style=${encodeURIComponent(style)}&t=${Date.now()}`);
+      const reset = () => {
+        btn.disabled = state.ahaSfx === 'off';
+        btn.textContent = 'Preview';
+      };
+      aud.onended = reset;
+      aud.onerror = () => {
+        reset();
+        showToast('Could not play Aha sound preview.', 'error');
+      };
+      aud.play().catch(() => reset());
+    });
+  }
 
   // 4-Style Live Canvas Splash Player (edison | arctic_fox | minimalist | falling_bulb | none)
   const STARS = [

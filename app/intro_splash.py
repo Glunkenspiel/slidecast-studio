@@ -564,3 +564,83 @@ async def ensure_intro_splash_mp4(cache_dir: Path, style: str = "edison") -> Pat
         raise RuntimeError(f"Intro splash FFmpeg failed: {stderr.decode('utf-8', errors='replace')}")
 
     return cached_mp4
+
+
+VALID_AHA_SFX_STYLES = ("chime", "bulb_ding", "warm_ding", "off")
+
+
+def normalize_aha_sfx_style(style: str | None) -> str:
+    s = (style or "chime").strip().lower()
+    if s in ("off", "none", "false"):
+        return "off"
+    if s in ("bulb_ding", "lightbulb", "bulb"):
+        return "bulb_ding"
+    if s in ("warm_ding", "ding", "bell"):
+        return "warm_ding"
+    return "chime"
+
+
+def synthesize_aha_sfx_wav(output_wav: Path, style: str = "chime", sample_rate: int = SAMPLE_RATE) -> Path | None:
+    """Synthesize a crisp multi-harmonic Aha moment stereo sound effect WAV."""
+    clean = normalize_aha_sfx_style(style)
+    if clean == "off":
+        return None
+
+    dur_sec = 1.25
+    n = int(round(dur_sec * sample_rate))
+    left = [0.0] * n
+    right = [0.0] * n
+
+    def add_tone(start_s: float, freq: float, amp: float, decay: float, pan: float = 0.0) -> None:
+        i0 = max(0, int(round(start_s * sample_rate)))
+        lg = 1.0 - max(0.0, pan) * 0.25
+        rg = 1.0 + min(0.0, pan) * 0.25
+        for i in range(i0, n):
+            dt = (i - i0) / sample_rate
+            env = min(1.0, dt / 0.006) * math.exp(-dt * decay) * amp
+            if env < 0.0005:
+                break
+            sig = math.sin(2.0 * math.pi * freq * dt)
+            left[i] += sig * env * lg
+            right[i] += sig * env * rg
+
+    if clean == "bulb_ding":
+        rng = random.Random(42)
+        prev = 0.0
+        for i in range(min(n, int(0.042 * sample_rate))):
+            dt = i / sample_rate
+            r_val = rng.uniform(-1.0, 1.0)
+            hp = r_val - prev
+            prev = r_val
+            snap = (hp * 0.45 + math.sin(2.0 * math.pi * 2400.0 * dt) * 0.35) * math.exp(-dt * 95.0) * 0.16
+            left[i] += snap
+            right[i] += snap
+        add_tone(0.035, 880.0, 0.26, 3.4, -0.05)
+        add_tone(0.035, 1318.51, 0.20, 3.8, 0.06)
+        add_tone(0.035, 1760.0, 0.14, 5.2, 0.0)
+        add_tone(0.035, 2425.0, 0.05, 14.0, 0.0)
+    elif clean == "warm_ding":
+        add_tone(0.0, 659.25, 0.22, 3.0, -0.04)
+        add_tone(0.0, 1318.51, 0.25, 3.6, 0.04)
+        add_tone(0.0, 1975.53, 0.10, 5.8, 0.0)
+    else:
+        add_tone(0.0, 783.99, 0.20, 3.3, -0.10)
+        add_tone(0.065, 1174.66, 0.22, 3.5, 0.05)
+        add_tone(0.115, 1567.98, 0.15, 4.2, 0.12)
+
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
+    fade_samples = min(n, int(0.14 * sample_rate))
+    pcm = bytearray()
+    for i in range(n):
+        fade = (n - i) / max(1, fade_samples) if i >= n - fade_samples else 1.0
+        lv = int(max(-0.95, min(0.95, math.tanh(left[i] * fade))) * 32767)
+        rv = int(max(-0.95, min(0.95, math.tanh(right[i] * fade))) * 32767)
+        pcm.extend(struct.pack("<hh", lv, rv))
+
+    with wave.open(str(output_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(pcm))
+    return output_wav
+

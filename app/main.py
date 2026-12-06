@@ -17,7 +17,13 @@ from fastapi.staticfiles import StaticFiles
 
 from app.env_check import get_environment_status
 from app.gemini_service import generate_presentation_plan, regenerate_single_slide
-from app.intro_splash import duration_for_style, ensure_intro_splash_mp4, normalize_splash_style
+from app.intro_splash import (
+    duration_for_style,
+    ensure_intro_splash_mp4,
+    normalize_aha_sfx_style,
+    normalize_splash_style,
+    synthesize_aha_sfx_wav,
+)
 from app.schemas import (
     EpiphanySlide,
     GenerateRequest,
@@ -437,6 +443,7 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             bgm_volume=req.bgm_volume,
             on_status=_on_ffmpeg_status,
             slide_beat_pngs=beat_pngs,
+            aha_sfx=req.aha_sfx,
         )
 
         intro_dur = duration_for_style(effective_style) if intro_mp4 else 0.0
@@ -493,6 +500,19 @@ async def api_intro_preview(style: str = Query(default="edison")) -> FileRespons
     if not intro_mp4:
         raise HTTPException(status_code=400, detail="No intro splash generated.")
     return FileResponse(intro_mp4, media_type="video/mp4", filename=f"conveyor_belt_intro_{clean}.mp4")
+
+
+@app.get("/api/aha-preview.wav")
+async def api_aha_preview(style: str = Query(default="chime")) -> FileResponse:
+    clean = normalize_aha_sfx_style(style)
+    if clean == "off":
+        raise HTTPException(status_code=400, detail="Aha moment sound effect is turned off.")
+    out_wav = INTRO_DIR / f"aha_preview_{clean}.wav"
+    if not out_wav.exists():
+        synthesize_aha_sfx_wav(out_wav, clean)
+    if not out_wav.exists():
+        raise HTTPException(status_code=400, detail="No Aha SFX generated.")
+    return FileResponse(out_wav, media_type="audio/wav", filename=f"aha_sfx_{clean}.wav")
 
 
 @app.post("/api/render")

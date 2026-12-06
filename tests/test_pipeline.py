@@ -125,6 +125,11 @@ async def _run_render_pipeline_check() -> None:
         intro_mp4 = await ensure_intro_splash_mp4(work / "intro")
         assert intro_mp4.exists() and intro_mp4.stat().st_size > 20_000
 
+        from app.intro_splash import synthesize_aha_sfx_wav
+        aha_wav = synthesize_aha_sfx_wav(work / "test_aha.wav", "bulb_ding")
+        assert aha_wav is not None and aha_wav.exists() and aha_wav.stat().st_size > 10_000
+        assert synthesize_aha_sfx_wav(work / "test_aha_off.wav", "off") is None
+
         out_mp4 = work / "final.mp4"
         await assemble_video(
             slide_pngs=pngs,
@@ -135,6 +140,7 @@ async def _run_render_pipeline_check() -> None:
             crossfade_seconds=0.4,
             intro_mp4=intro_mp4,
             slide_beat_pngs=beat_pngs,
+            aha_sfx="bulb_ding",
         )
         assert out_mp4.exists() and out_mp4.stat().st_size > 20_000
         srt_text = (work / "captions.srt").read_text(encoding="utf-8")

@@ -95,18 +95,22 @@ object IntroSplashGenerator {
         StarSpec(1710f, 265f, 1.7f, 3.1f), StarSpec(135f, 440f, 1.8f, 1.7f), StarSpec(1810f, 390f, 2.0f, 2.9f)
     )
 
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textSize = 94f
-        letterSpacing = 0.06f
+    private val strokePaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
+    private val fillPaint by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
+    private val titlePaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 94f
+            letterSpacing = 0.06f
+        }
     }
-    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textSize = 22f
-        letterSpacing = 0.32f
-        textAlign = Paint.Align.CENTER
+    private val subPaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textSize = 22f
+            letterSpacing = 0.32f
+            textAlign = Paint.Align.CENTER
+        }
     }
 
     fun drawIntroFrame(canvas: Canvas, style: String, tSec: Double) {
@@ -1532,5 +1536,83 @@ object IntroSplashGenerator {
         }
 
         return packStereoWithTailFade(left, right, sampleRate)
+    }
+
+    // =========================================================================
+    // AHA MOMENT SOUND EFFECTS (Chime | Lightbulb Spark & Ding | Warm Bell | Off)
+    // =========================================================================
+    fun normalizeAhaSfxStyle(style: String?): String {
+        return when (style?.trim()?.lowercase()) {
+            "off", "none", "false" -> "off"
+            "bulb_ding", "lightbulb", "bulb" -> "bulb_ding"
+            "warm_ding", "ding", "bell" -> "warm_ding"
+            else -> "chime"
+        }
+    }
+
+    fun synthesizeAhaSfxStereo44k(style: String, sampleRate: Int = 44100): ByteArray {
+        val clean = normalizeAhaSfxStyle(style)
+        if (clean == "off") return ByteArray(0)
+
+        val durSec = 1.25
+        val numSamples = (durSec * sampleRate).roundToInt()
+        val left = DoubleArray(numSamples)
+        val right = DoubleArray(numSamples)
+
+        fun addTone(startSec: Double, freq: Double, amp: Double, decay: Double, pan: Double = 0.0) {
+            val i0 = (startSec * sampleRate).roundToInt().coerceAtLeast(0)
+            val lGain = 1.0 - kotlin.math.max(0.0, pan) * 0.25
+            val rGain = 1.0 + min(0.0, pan) * 0.25
+            for (i in i0 until numSamples) {
+                val dt = (i - i0).toDouble() / sampleRate
+                val attack = min(1.0, dt / 0.006)
+                val env = attack * exp(-dt * decay) * amp
+                if (env < 0.0005) break
+                val sig = sin(2.0 * PI * freq * dt)
+                left[i] += sig * env * lGain
+                right[i] += sig * env * rGain
+            }
+        }
+
+        when (clean) {
+            "bulb_ding" -> {
+                // Crisp warm tungsten spark micro-snap + pure resonant lightbulb ding
+                val rng = java.util.Random(42L)
+                var prev = 0.0
+                val sparkLen = (0.042 * sampleRate).roundToInt()
+                for (i in 0 until min(numSamples, sparkLen)) {
+                    val dt = i.toDouble() / sampleRate
+                    val n = rng.nextDouble() * 2.0 - 1.0
+                    val hp = n - prev
+                    prev = n
+                    val snap = (hp * 0.45 + sin(2.0 * PI * 2400.0 * dt) * 0.35) * exp(-dt * 95.0) * 0.16
+                    left[i] += snap
+                    right[i] += snap
+                }
+                addTone(0.035, 880.0, 0.26, 3.4, -0.05)   // A5 warm fundamental
+                addTone(0.035, 1318.51, 0.20, 3.8, 0.06)  // E6 crisp shimmer
+                addTone(0.035, 1760.0, 0.14, 5.2, 0.0)    // A6 bell octave
+                addTone(0.035, 2425.0, 0.05, 14.0, 0.0)   // brief glass strike partial
+            }
+            "warm_ding" -> {
+                // Focused studio brass bell ding
+                addTone(0.0, 659.25, 0.22, 3.0, -0.04)    // E5 warmth
+                addTone(0.0, 1318.51, 0.25, 3.6, 0.04)    // E6 clarity
+                addTone(0.0, 1975.53, 0.10, 5.8, 0.0)     // B6 soft harmonic
+            }
+            else -> {
+                // Soft Crystal Chime (arpeggiated G5 -> D6 -> G6 bloom)
+                addTone(0.00, 783.99, 0.20, 3.3, -0.10)   // G5
+                addTone(0.065, 1174.66, 0.22, 3.5, 0.05)  // D6
+                addTone(0.115, 1567.98, 0.15, 4.2, 0.12)  // G6 sparkle
+            }
+        }
+
+        return packStereoWithTailFade(left, right, sampleRate)
+    }
+
+    fun writeAhaSfxWav(style: String, outWav: java.io.File, sampleRate: Int = 44100) {
+        val pcm = synthesizeAhaSfxStereo44k(style, sampleRate)
+        AndroidTtsEngine.writeWavFile(outWav, pcm, sampleRate, 2)
     }
 }

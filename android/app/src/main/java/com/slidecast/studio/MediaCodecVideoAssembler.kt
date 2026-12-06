@@ -109,6 +109,7 @@ object MediaCodecVideoAssembler {
         splashStyle: String = IntroSplashGenerator.DEFAULT_STYLE,
         bgmFile: File? = null,
         bgmVolume: Float = 0.16f,
+        ahaSfxStyle: String = "chime",
         onProgress: (Int, String) -> Unit
     ): Double = withContext(Dispatchers.Default) {
         require(slides.isNotEmpty() && slides.size == audioClips.size) {
@@ -119,6 +120,7 @@ object MediaCodecVideoAssembler {
         outputMp4.parentFile?.mkdirs()
 
         val style = IntroSplashGenerator.normalizeStyle(splashStyle)
+        val cleanAhaSfx = IntroSplashGenerator.normalizeAhaSfxStyle(ahaSfxStyle)
         val includeIntro = style != IntroSplashGenerator.STYLE_NONE
         val fade = crossfadeSec.coerceIn(0.0, 0.55)
 
@@ -128,6 +130,7 @@ object MediaCodecVideoAssembler {
         val startOffsets = mutableListOf<Double>()
         val segDurs = mutableListOf<Double>()
         val timelines = mutableListOf<SlideTimeline>()
+        val flipAbsoluteTimes = mutableListOf<Double>()
         val allCues = mutableListOf<CaptionCue>()
         var cursor = 0.0
         val padBytes = ((TAIL_PAD_SEC * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
@@ -164,6 +167,7 @@ object MediaCodecVideoAssembler {
                     .coerceIn(slidePreRoll + 0.65, slidePreRoll + maxOf(0.85, actualDur - 0.65))
 
                 timelines.add(SlideTimeline(slidePreRoll, actualDur, segDur, flipRel))
+                flipAbsoluteTimes.add(cursor + flipRel)
                 segDurs.add(segDur)
                 for (cue in clip.cues) {
                     allCues.add(
@@ -179,22 +183,38 @@ object MediaCodecVideoAssembler {
         }
         val totalDurationSec = cursor
 
+        // 1a. Mix optional Aha Moment SFX at every slide's Flip beat
+        val afterSfxPcmFile = if (cleanAhaSfx != "off" && flipAbsoluteTimes.isNotEmpty()) {
+            onProgress(46, "Layering Aha Moment '$cleanAhaSfx' chime at slide flips...")
+            val sfxMixedFile = File(workDir, "full_pcm_sfx.raw")
+            mixAhaSfxIntoPcm(
+                srcPcmFile = rawPcmFile,
+                outMixedPcmFile = sfxMixedFile,
+                ahaStyle = cleanAhaSfx,
+                flipTimesSec = flipAbsoluteTimes
+            )
+            rawPcmFile.delete()
+            sfxMixedFile
+        } else {
+            rawPcmFile
+        }
+
         // 1b. Mix optional background MP3 after intro splash (loops if short, fades out smoothly at end)
         val effectivePcmFile = if (bgmFile != null && bgmFile.exists() && bgmVolume > 0.005f) {
             onProgress(48, "Mixing background MP3 after intro (${(bgmVolume * 100).roundToInt()}% vol)...")
             val mixedFile = File(workDir, "full_pcm_mixed.raw")
             mixBackgroundMp3IntoPcm(
-                narrationPcmFile = rawPcmFile,
+                narrationPcmFile = afterSfxPcmFile,
                 bgmFile = bgmFile,
                 bgmVolume = bgmVolume.coerceIn(0f, 1f),
                 introDurationSec = introDur,
                 totalDurationSec = totalDurationSec,
                 outMixedPcmFile = mixedFile
             )
-            rawPcmFile.delete()
+            afterSfxPcmFile.delete()
             mixedFile
         } else {
-            rawPcmFile
+            afterSfxPcmFile
         }
 
         // 2. Encode AAC audio track from disk-backed PCM to temp file
@@ -245,6 +265,56 @@ object MediaCodecVideoAssembler {
         onProgress(99, muxSummary)
 
         totalDurationSec
+    }
+
+    private fun mixAhaSfxIntoPcm(
+        srcPcmFile: File,
+        outMixedPcmFile: File,
+        ahaStyle: String,
+        flipTimesSec: List<Double>
+    ) {
+        val sfxPcm = IntroSplashGenerator.synthesizeAhaSfxStereo44k(ahaStyle, TARGET_SAMPLE_RATE)
+        val sfxFrames = sfxPcm.size / 4
+        if (sfxFrames <= 0 || flipTimesSec.isEmpty()) {
+            srcPcmFile.copyTo(outMixedPcmFile, overwrite = true)
+            return
+        }
+        val sfxBuf = ByteBuffer.wrap(sfxPcm).order(ByteOrder.LITTLE_ENDIAN)
+        val startFrames = flipTimesSec.map { (it * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(0) }
+
+        val chunkBytes = ByteArray(16384)
+        var frameIdx = 0
+        srcPcmFile.inputStream().buffered().use { inp ->
+            outMixedPcmFile.outputStream().buffered().use { out ->
+                while (true) {
+                    val read = inp.read(chunkBytes)
+                    if (read <= 0) break
+                    val validBytes = read - (read % 4)
+                    val bb = ByteBuffer.wrap(chunkBytes, 0, validBytes).order(ByteOrder.LITTLE_ENDIAN)
+                    var pos = 0
+                    while (pos < validBytes) {
+                        var addL = 0
+                        var addR = 0
+                        for (sf in startFrames) {
+                            val off = frameIdx - sf
+                            if (off in 0 until sfxFrames) {
+                                addL += sfxBuf.getShort(off * 4).toInt()
+                                addR += sfxBuf.getShort(off * 4 + 2).toInt()
+                            }
+                        }
+                        if (addL != 0 || addR != 0) {
+                            val l = (bb.getShort(pos).toInt() + addL).coerceIn(-32768, 32767)
+                            val r = (bb.getShort(pos + 2).toInt() + addR).coerceIn(-32768, 32767)
+                            bb.putShort(pos, l.toShort())
+                            bb.putShort(pos + 2, r.toShort())
+                        }
+                        pos += 4
+                        frameIdx++
+                    }
+                    out.write(chunkBytes, 0, validBytes)
+                }
+            }
+        }
     }
 
     /**

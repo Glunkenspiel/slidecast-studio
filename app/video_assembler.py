@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Callable, Optional
 
+from app.intro_splash import normalize_aha_sfx_style, synthesize_aha_sfx_wav
 from app.tts_service import SlideAudioResult, probe_audio_duration, write_combined_srt
 
 
@@ -45,8 +46,9 @@ async def assemble_video(
     bgm_volume: float = 0.16,
     on_status: Optional[Callable[[str], None]] = None,
     slide_beat_pngs: Optional[list[tuple[Path, Path, Path]]] = None,
+    aha_sfx: str = "chime",
 ) -> Path:
-    """Assemble progressive beat PNGs (or static PNGs), narration with SSML breaks, lead-in/end lull, captions & BGM."""
+    """Assemble progressive beat PNGs (or static PNGs), narration with SSML breaks, Aha SFX, lead-in/end lull, captions & BGM."""
     if not slide_pngs or len(slide_pngs) != len(audio_results):
         raise ValueError("slide_pngs and audio_results must be non-empty and equal length.")
 
@@ -57,6 +59,7 @@ async def assemble_video(
     fade = min(crossfade_seconds, 0.55) if num_slides > 1 else 0.0
     fade = max(0.0, fade)
     has_intro = bool(intro_mp4 and intro_mp4.exists())
+    clean_aha = normalize_aha_sfx_style(aha_sfx)
 
     # 1. Build padded audio segments (per-slide lead-in + spoken beats + 1.45s End Lull)
     if on_status:
@@ -66,6 +69,7 @@ async def assemble_video(
     pre_rolls: list[float] = []
     start_offsets: list[float] = []
     caption_offsets: list[float] = []
+    flip_times_in_slides: list[float] = []
     cursor = 0.0
 
     audio_inputs: list[str] = []
@@ -77,6 +81,11 @@ async def assemble_video(
         caption_offsets.append(cursor + pre_roll)
         seg_dur = pre_roll + res.duration_sec + PADDING_TAIL_SEC
         seg_durs.append(seg_dur)
+
+        break_start = res.break_offsets[0][0] if res.break_offsets else (res.duration_sec * 0.48)
+        t_tension = pre_roll + min(0.85, res.duration_sec * 0.22)
+        t_flip = max(t_tension + 0.55, min(pre_roll + res.duration_sec - 0.45, pre_roll + break_start + 0.15))
+        flip_times_in_slides.append(cursor + t_flip)
         cursor += seg_dur
 
         audio_inputs.extend(["-i", str(res.audio_path.resolve())])
@@ -88,7 +97,30 @@ async def assemble_video(
         )
 
     concat_inputs = "".join(f"[a{i}]" for i in range(num_slides))
-    audio_filters.append(f"{concat_inputs}concat=n={num_slides}:v=0:a=1[aout]")
+    aha_wav = work_dir / "aha_sfx.wav"
+    if clean_aha != "off" and flip_times_in_slides and synthesize_aha_sfx_wav(aha_wav, clean_aha, sample_rate=48000):
+        audio_filters.append(f"{concat_inputs}concat=n={num_slides}:v=0:a=1[narr_all]")
+        audio_inputs.extend(["-i", str(aha_wav.resolve())])
+        sfx_in_idx = num_slides
+        n_flips = len(flip_times_in_slides)
+        if n_flips == 1:
+            sfx_split_labels = ["sfxs"]
+            audio_filters.append(f"[{sfx_in_idx}:a]aresample=48000,aformat=channel_layouts=stereo[sfxs]")
+        else:
+            sfx_split_labels = [f"sfxs{i}" for i in range(n_flips)]
+            split_out = "".join(f"[{lbl}]" for lbl in sfx_split_labels)
+            audio_filters.append(f"[{sfx_in_idx}:a]aresample=48000,aformat=channel_layouts=stereo,asplit={n_flips}{split_out}")
+
+        mix_inputs = ["[narr_all]"]
+        for i, ft in enumerate(flip_times_in_slides):
+            d_ms = max(0, int(round(ft * 1000.0)))
+            out_lbl = f"sfx_d{i}"
+            audio_filters.append(f"[{sfx_split_labels[i]}]adelay={d_ms}|{d_ms},apad=whole_dur={cursor:.4f}[{out_lbl}]")
+            mix_inputs.append(f"[{out_lbl}]")
+
+        audio_filters.append(f"{''.join(mix_inputs)}amix=inputs={1 + n_flips}:duration=first:dropout_transition=0:normalize=0[aout]")
+    else:
+        audio_filters.append(f"{concat_inputs}concat=n={num_slides}:v=0:a=1[aout]")
 
     combined_audio = work_dir / "narration_full.m4a"
     await _run_ffmpeg(

@@ -76,4 +76,13 @@ class EdgeTtsTokenTest {
         assertEquals("Line one. <break time='1.5s'/> After pause.", plan.slides[0].narrationScript)
         assertEquals(1.5, AndroidTtsEngine.splitSsmlBeats(plan.slides[0].narrationScript)[0].second, 0.01)
     }
+
+    @Test
+    fun ahaSfxSynthesisGeneratesAudioOrSilenceForOff() {
+        assert(IntroSplashGenerator.synthesizeAhaSfxStereo44k("chime").isNotEmpty())
+        assert(IntroSplashGenerator.synthesizeAhaSfxStereo44k("bulb_ding").isNotEmpty())
+        assert(IntroSplashGenerator.synthesizeAhaSfxStereo44k("warm_ding").isNotEmpty())
+        assertEquals(0, IntroSplashGenerator.synthesizeAhaSfxStereo44k("off").size)
+        assertEquals("off", IntroSplashGenerator.normalizeAhaSfxStyle("none"))
+    }
 }

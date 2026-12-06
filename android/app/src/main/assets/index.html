@@ -115,6 +115,7 @@
           <label>Paste JSON from Standalone Gemini</label>
           <textarea id="in-json" rows="5" placeholder='{"deck_title": "...", "slides": [...]}'></textarea>
         </div>
+        <div id="import-err" class="sub hidden" style="color:var(--err);background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.35);padding:9px 11px;border-radius:8px;margin-bottom:10px;"></div>
         <button class="btn btn-p" id="btn-import-json">Import Storyboard JSON</button>
       </div>
 
@@ -271,6 +272,35 @@
   const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', logs: [] };
   const $ = (id) => document.getElementById(id);
   const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
+  const spokenWords = (s) => {
+    const clean = String(s || '').replace(/<[^>]+>/g, ' ').trim();
+    return clean ? clean.split(/\s+/).length : 0;
+  };
+  const ssmlBreakSec = (s) => {
+    let sum = 0;
+    const re = /<break\s+time=["']?\s*([0-9]+(?:\.[0-9]+)?)\s*(ms|s)?\s*["']?\s*\/?>/gi;
+    let m;
+    while ((m = re.exec(String(s || ''))) !== null) {
+      const val = parseFloat(m[1]) || 0;
+      sum += (m[2] && m[2].toLowerCase() === 'ms') ? (val / 1000) : val;
+    }
+    return sum;
+  };
+  const estimateSlideSec = (s, idx, introSec) => {
+    const lead = (idx === 0 && introSec > 0) ? 1.0 : 0.65;
+    return lead + (spokenWords(s.narration_script) / 145) * 60 + ssmlBreakSec(s.narration_script) + 1.45;
+  };
+  const estimatePlanTiming = (plan, splashStyle) => {
+    const slides = (plan && plan.slides) ? plan.slides : [];
+    const introSec = splashStyle === 'none' ? 0 : (splashStyle === 'minimalist' ? 2.8 : 3.6);
+    let totalW = 0, totalBreaks = 0, musicBedSec = 0;
+    slides.forEach((s, idx) => {
+      totalW += spokenWords(s.narration_script);
+      totalBreaks += ssmlBreakSec(s.narration_script);
+      musicBedSec += estimateSlideSec(s, idx, introSec);
+    });
+    return { words: totalW, breaksSec: totalBreaks, musicBedSec, totalSec: musicBedSec + introSec, introSec };
+  };
   const fmtSec = (sec) => { const t = Math.round(sec); const m = Math.floor(t/60); return m ? `${m}m ${t%60}s` : `${t}s`; };
   const esc = (s) => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
@@ -288,6 +318,10 @@
     if ($('btn-preview-intro')) $('btn-preview-intro').disabled = isNone;
     if (persist && window.AndroidStudio && AndroidStudio.saveSplashStyle) {
       AndroidStudio.saveSplashStyle(val);
+    }
+    if (state.plan) {
+      updateStats();
+      if ($('stage-3') && $('stage-3').classList.contains('active')) renderStage3();
     }
   }
 
@@ -759,8 +793,8 @@
 
   function updateStats() {
     if (!state.plan) return;
-    const w = state.plan.slides.reduce((a,s) => a + words(s.narration_script), 0);
-    $('deck-stats').textContent = `${state.plan.slides.length} slides · ${w}w · ~${fmtSec((w/140)*60)}`;
+    const est = estimatePlanTiming(state.plan, state.splash);
+    $('deck-stats').textContent = `${state.plan.slides.length} slides · ${est.words}w · Video ~${fmtSec(est.totalSec)} (Music bed ~${fmtSec(est.musicBedSec)})`;
   }
 
   function refreshPreview(idx) {
@@ -782,7 +816,9 @@
     state.plan.slides.forEach((s, idx) => {
       s.slide_number = idx + 1;
       if (!Array.isArray(s.screen_visual_elements)) s.screen_visual_elements = [];
-      const hw = words(s.screen_headline), sw = words(s.narration_script);
+      const hw = words(s.screen_headline), sw = spokenWords(s.narration_script);
+      const introSec = state.splash === 'none' ? 0 : (state.splash === 'minimalist' ? 2.8 : 3.6);
+      const sEst = estimateSlideSec(s, idx, introSec);
       const card = document.createElement('div');
       card.className = 'card';
       card.innerHTML = `
@@ -810,7 +846,7 @@
           <div data-r="lbls"></div>
         </div>
         <div class="field">
-          <label><span>4. Narration Script (~115w)</span><span class="mono" data-r="sm">${sw}w · ~${fmtSec((sw/140)*60)}</span></label>
+          <label><span>4. Narration Script (~115w)</span><span class="mono" data-r="sm">${sw}w · ~${fmtSec(sEst)}</span></label>
           <textarea rows="4" data-f="narration_script">${esc(s.narration_script)}</textarea>
         </div>
         <div class="row">
@@ -847,8 +883,9 @@
       card.querySelector('[data-f="layout_type"]').onchange = (e) => { s.layout_type = e.target.value; refreshPreview(idx); };
       card.querySelector('[data-f="narration_script"]').oninput = (e) => {
         s.narration_script = e.target.value;
-        const c = words(s.narration_script);
-        card.querySelector('[data-r="sm"]').textContent = `${c}w · ~${fmtSec((c/140)*60)}`;
+        const c = spokenWords(s.narration_script);
+        const introSecNow = state.splash === 'none' ? 0 : (state.splash === 'minimalist' ? 2.8 : 3.6);
+        card.querySelector('[data-r="sm"]').textContent = `${c}w · ~${fmtSec(estimateSlideSec(s, idx, introSecNow))}`;
         updateStats();
       };
       addBtn.onclick = () => { if (s.screen_visual_elements.length < 3) { s.screen_visual_elements.push('Concise Label'); drawLabels(); refreshPreview(idx); } };
@@ -864,9 +901,11 @@
   }
 
   function renderStage3() {
-    const w = state.plan.slides.reduce((a,s) => a + words(s.narration_script), 0);
+    const est = estimatePlanTiming(state.plan, state.splash);
     $('r-title').textContent = state.plan.deck_title;
-    $('r-summary').textContent = `${state.plan.slides.length} slides · ${w} words · Est. ~${fmtSec((w/140)*60)} · 100% On-Device`;
+    const splashNote = est.introSec > 0 ? `Splash ${est.introSec.toFixed(1)}s + ` : 'No Splash · ';
+    $('r-summary').textContent =
+      `${state.plan.slides.length} slides · ${est.words}w · Total ~${fmtSec(est.totalSec)} (${splashNote}Music Bed: ~${fmtSec(est.musicBedSec)})`;
     syncSplashSelects(state.splash, false);
   }
 
@@ -920,10 +959,22 @@
   };
   $('btn-import-json').onclick = () => {
     const raw = $('in-json').value.trim();
+    const errEl = $('import-err');
+    if (errEl) errEl.classList.add('hidden');
     if (!raw) return toast('Paste JSON from Gemini first.');
     const res = JSON.parse(AndroidStudio.parseImportedJson(raw));
-    if (res.ok) { state.plan = res.plan; setStage(2); toast(`Imported ${res.plan.slides.length} slides!`); }
-    else { toast(res.error); }
+    if (res.ok) {
+      if (errEl) errEl.classList.add('hidden');
+      state.plan = res.plan;
+      setStage(2);
+      toast(`Imported ${res.plan.slides.length} slides!`);
+    } else {
+      if (errEl) {
+        errEl.textContent = `JSON Parse Error: ${res.error}`;
+        errEl.classList.remove('hidden');
+      }
+      toast(res.error);
+    }
   };
   $('btn-add-slide').onclick = () => {
     const n = state.plan.slides.length + 1;

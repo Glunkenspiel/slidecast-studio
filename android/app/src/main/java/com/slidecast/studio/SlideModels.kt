@@ -93,9 +93,38 @@ data class PresentationPlan(
             return s.trim()
         }
 
+        fun repairExternalJson(raw: String): String {
+            var s = stripCodeFences(raw)
+                .replace('\u201C', '"')
+                .replace('\u201D', '"')
+                .replace('\u2018', '\'')
+                .replace('\u2019', '\'')
+            // If LLM returned a bare [...] array of slides, wrap it in the expected root object
+            if (s.startsWith("[") && s.endsWith("]")) {
+                s = """{"deck_title": "Imported Presentation", "slides": $s}"""
+            }
+            // Repair unescaped double quotes inside SSML <break time="1.5s"/> tags within JSON strings
+            s = s.replace(
+                Regex("""(?i)<break\s+time=(?<!\\)"([^"\\]+)(?<!\\)"\s*/?>"""),
+                "<break time='$1'/>"
+            )
+            // Also fix partially escaped forms like <break time=\"1.5s"/>
+            s = s.replace(
+                Regex("""(?i)<break\s+time=\\?"([^"\\]+)\\?"\s*/?>"""),
+                "<break time='$1'/>"
+            )
+            // Strip trailing commas before } or ]
+            s = s.replace(Regex(""",(\s*[}\]])"""), "$1")
+            return s
+        }
+
         fun parseJson(raw: String): PresentationPlan {
             val cleaned = stripCodeFences(raw)
-            val root = JSONObject(cleaned)
+            val root = try {
+                JSONObject(cleaned)
+            } catch (_: Exception) {
+                JSONObject(repairExternalJson(raw))
+            }
             val deckTitle = root.optString("deck_title", "Untitled Presentation")
             val slidesArr = root.optJSONArray("slides")
                 ?: throw IllegalArgumentException("JSON must contain a 'slides' array.")

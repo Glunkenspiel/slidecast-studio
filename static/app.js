@@ -659,14 +659,32 @@
   $('btn-go-render').addEventListener('click', () => setStage(3));
   $('btn-back-stage2').addEventListener('click', () => setStage(2));
 
-  // Stage 3: Render Video
   function renderStage3Summary() {
     if (!state.plan) return;
     const slides = state.plan.slides;
-    const totalWords = slides.reduce((sum, s) => sum + countWords(s.narration_script), 0);
-    const estSec = (totalWords / WPM) * 60 + slides.length * 0.55;
+    const splash = ($('render-splash-select') && $('render-splash-select').value) || state.splashStyle || 'edison';
+    const introSec = splash === 'none' ? 0 : (splash === 'minimalist' ? 2.8 : 3.6);
+    let totalWords = 0;
+    let musicBedSec = 0;
+    slides.forEach((s, idx) => {
+      const txt = String(s.narration_script || '');
+      const clean = txt.replace(/<[^>]+>/g, ' ').trim();
+      const w = clean ? clean.split(/\s+/).length : 0;
+      let brk = 0;
+      const re = /<break\s+time=["']?\s*([0-9]+(?:\.[0-9]+)?)\s*(ms|s)?\s*["']?\s*\/?>/gi;
+      let m;
+      while ((m = re.exec(txt)) !== null) {
+        const val = parseFloat(m[1]) || 0;
+        brk += (m[2] && m[2].toLowerCase() === 'ms') ? (val / 1000) : val;
+      }
+      totalWords += w;
+      const lead = (idx === 0 && introSec > 0) ? 1.0 : 0.65;
+      musicBedSec += lead + (w / WPM) * 60 + brk + 1.45;
+    });
+    const estSec = musicBedSec + introSec;
     $('render-deck-title').textContent = state.plan.deck_title;
-    $('render-deck-summary').textContent = `${slides.length} slides · ${totalWords} words · Est. runtime ~${formatSeconds(estSec)}`;
+    $('render-deck-summary').textContent =
+      `${slides.length} slides · ${totalWords} words · Total ~${formatSeconds(estSec)} · Music Bed ~${formatSeconds(musicBedSec)}`;
   }
 
   $('render-crossfade').addEventListener('input', (e) => {

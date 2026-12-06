@@ -39,4 +39,41 @@ class EdgeTtsTokenTest {
         val fallback = MainActivity.buildVideoFileName("   ***   ", cal.time)
         assertEquals("Conveyor Belt 2026 12 06 09 05.mp4", fallback)
     }
+
+    @Test
+    fun parseJsonRepairsUnescapedSsmlBreakQuotes() {
+        val raw = """
+            {
+              "deck_title": "External Gemini Deck",
+              "slides": [
+                {
+                  "slide_number": 1,
+                  "title": "One",
+                  "layout_type": "title",
+                  "familiar_anchor": "Anchor 1",
+                  "cognitive_tension": "Tension 1",
+                  "visual_reframe": "Reframe 1",
+                  "screen_headline": "Headline One",
+                  "screen_visual_elements": ["A", "B", "C"],
+                  "narration_script": "Line one. <break time="1.5s"/> After pause."
+                },
+                {
+                  "slide_number": 2,
+                  "title": "Two",
+                  "layout_type": "before-after-flip",
+                  "familiar_anchor": "Anchor 2",
+                  "cognitive_tension": "Tension 2",
+                  "visual_reframe": "Reframe 2",
+                  "screen_headline": "Headline Two",
+                  "screen_visual_elements": ["D", "E", "F"],
+                  "narration_script": "Line two. <break time="2.0s"/> Flip lands."
+                }
+              ]
+            }
+        """.trimIndent()
+        val plan = PresentationPlan.parseJson(raw)
+        assertEquals(2, plan.slides.size)
+        assertEquals("Line one. <break time='1.5s'/> After pause.", plan.slides[0].narrationScript)
+        assertEquals(1.5, AndroidTtsEngine.splitSsmlBeats(plan.slides[0].narrationScript)[0].second, 0.01)
+    }
 }

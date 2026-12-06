@@ -63,7 +63,7 @@ COGNITIVE BEHAVIORAL TRANSMISSION TOOLS (MAXIMUM RECEPTION, ZERO MANIPULATION):
 - Externalize the Friction: Ally "us" against the outdated bottleneck/system, never against the listener.
 - Socratic Curiosity Bridges: Use gentle questions ("Have you ever noticed...?") so the insight feels self-discovered.
 - Concrete Metaphor First + Low Cognitive Load: Bridge everyday intuition first; keep visual card lines <= 14 words while voice carries the nuance.
-- Pacing & Delivery: Strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags inside narration_script where cognitive tension peaks right before the flip.
+- Pacing & Delivery: Strategically insert <break time='1.5s'/> or <break time='2.0s'/> SSML tags (use SINGLE QUOTES inside JSON strings so the JSON stays valid) right where cognitive tension peaks before the flip.
 
 Return ONLY valid raw JSON (no commentary outside the JSON block) with EXACTLY 6 slides matching this schema:
 {
@@ -78,7 +78,7 @@ Return ONLY valid raw JSON (no commentary outside the JSON block) with EXACTLY 6
       "visual_reframe": "The relieving conceptual flip (<= 14 words)",
       "screen_headline": "Max 8 words displayed prominently",
       "screen_visual_elements": ["Under 6 words", "Under 6 words", "Under 6 words"],
-      "narration_script": "~115 words spoken text honoring validation, Socratic curiosity, concrete metaphor, and <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags before the flip"
+      "narration_script": "~115 words spoken text honoring validation, Socratic curiosity, concrete metaphor, and <break time='1.5s'/> or <break time='2.0s'/> SSML tags before the flip"
     }
   ]
 }

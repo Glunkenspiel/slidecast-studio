@@ -1,15 +1,23 @@
-"""Gemini structured output generation engineered for 4-step Tension-to-Flip epiphanies."""
+"""Gemini structured output generation with Split-Brain asymmetric model routing:
+- Architect Task (full storyboard & epiphany engineering) -> gemini-1.5-pro
+- Assembly Task (single-slide iterative editing/sharpening) -> gemini-1.5-flash
+"""
 
 from __future__ import annotations
 
 import math
 import os
-from typing import Optional
+from typing import Any, Optional
 
 from google import genai
 from google.genai import types
 
 from app.schemas import EpiphanySlide, GenerateRequest, PresentationPlan, RegenerateSlideRequest
+
+
+# Split-Brain Token Optimization Strategy
+ARCHITECT_MODEL_ID = "gemini-1.5-pro"
+ASSEMBLY_MODEL_ID = "gemini-1.5-flash"
 
 
 EPIPHANY_SYSTEM_INSTRUCTION = """You are a master instructional designer and executive presentation director specializing in representational change ("epiphany" learning).
@@ -34,7 +42,7 @@ Choose layout_type strategically for visual rhythm (always start slide 1 with 't
 """
 
 
-def _get_client(api_key: Optional[str]) -> genai.Client:
+def _get_client(api_key: Optional[str] = None) -> genai.Client:
     key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
         raise ValueError(
@@ -45,19 +53,98 @@ def _get_client(api_key: Optional[str]) -> genai.Client:
 
 def _normalize_slide(slide: EpiphanySlide, slide_number: int) -> EpiphanySlide:
     slide.slide_number = slide_number
-    # Enforce max 3 visual labels cleanly
     slide.screen_visual_elements = [
         el.strip() for el in slide.screen_visual_elements if el and el.strip()
     ][:3]
     return slide
 
 
+def generate_storyboard(
+    theme: str,
+    angle: str,
+    duration: int | float,
+    schema: type | None = None,
+    api_key: Optional[str] = None,
+) -> str:
+    """
+    The Architect Task: Requires High-Tier Reasoning Model ('gemini-1.5-pro').
+    Decodes audience psychology and engineers the Tension-to-Flip Epiphany.
+    """
+    client = _get_client(api_key)
+
+    # CRITICAL: Force PRO model for structural logic and metaphor generation
+    model_id = "gemini-1.5-pro"
+
+    prompt = (
+        f"Theme: {theme}\n"
+        f"Angle: {angle}\n"
+        f"Target Duration: {duration} mins.\n\n"
+        f"Never summarize facts. Use the Tension-to-Flip epiphany framework to build this storyboard."
+    )
+
+    config_args: dict[str, Any] = {
+        "system_instruction": EPIPHANY_SYSTEM_INSTRUCTION,
+        "temperature": 0.7,
+    }
+    if schema is not None:
+        config_args["response_mime_type"] = "application/json"
+        config_args["response_schema"] = schema
+
+    response = client.models.generate_content(
+        model=model_id,
+        contents=prompt,
+        config=types.GenerateContentConfig(**config_args),
+    )
+    return response.text
+
+
+def sharpen_slide(
+    slide_data: dict[str, Any],
+    feedback: str,
+    schema: type | None = None,
+    api_key: Optional[str] = None,
+) -> str:
+    """
+    The Assembly Task: Uses Fast/Economical Model ('gemini-1.5-flash').
+    Revises a single slide's phrasing based on existing structure to save high-tier tokens.
+    """
+    client = _get_client(api_key)
+
+    # CRITICAL: Route to FLASH model to save tokens for simple iterative editing
+    model_id = "gemini-1.5-flash"
+
+    prompt = (
+        f"Sharpen this slide based on the following feedback: {feedback}\n\n"
+        f"Current Slide Data: {slide_data}"
+    )
+
+    config_args: dict[str, Any] = {
+        "system_instruction": EPIPHANY_SYSTEM_INSTRUCTION,
+        "temperature": 0.7,
+    }
+    if schema is not None:
+        config_args["response_mime_type"] = "application/json"
+        config_args["response_schema"] = schema
+
+    response = client.models.generate_content(
+        model=model_id,
+        contents=prompt,
+        config=types.GenerateContentConfig(**config_args),
+    )
+    return response.text
+
+
 def generate_presentation_plan(req: GenerateRequest) -> PresentationPlan:
-    """Generate a full structured PresentationPlan of EpiphanySlides using Gemini Structured Outputs."""
+    """
+    The Architect Task (FastAPI Route): Strictly uses 'gemini-1.5-pro' to engineer a full
+    structured PresentationPlan of EpiphanySlides.
+    """
     client = _get_client(req.api_key)
 
+    # CRITICAL: Strictly force gemini-1.5-pro for main storyboard architecture
+    model_id = "gemini-1.5-pro"
+
     target_words_total = int(req.target_duration_minutes * 140)
-    # ~115 words per slide (~50s spoken per slide -> 5 min = ~6 slides)
     target_slides = max(3, min(14, round(target_words_total / 115)))
     words_per_slide = max(90, min(135, math.floor(target_words_total / target_slides)))
 
@@ -76,13 +163,13 @@ def generate_presentation_plan(req: GenerateRequest) -> PresentationPlan:
     )
 
     response = client.models.generate_content(
-        model=req.model or "gemini-3.5-flash",
+        model=model_id,
         contents=user_prompt,
         config=types.GenerateContentConfig(
             system_instruction=EPIPHANY_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_schema=PresentationPlan,
-            temperature=0.75,
+            temperature=0.7,
         ),
     )
 
@@ -98,8 +185,14 @@ def generate_presentation_plan(req: GenerateRequest) -> PresentationPlan:
 
 
 def regenerate_single_slide(req: RegenerateSlideRequest) -> EpiphanySlide:
-    """Regenerate a single EpiphanySlide while keeping coherence with the rest of the deck."""
+    """
+    The Assembly Task (FastAPI Route): Strictly uses 'gemini-1.5-flash' to edit/sharpen
+    a single EpiphanySlide and conserve expensive frontier tokens.
+    """
     client = _get_client(req.api_key)
+
+    # CRITICAL: Strictly route single-slide sharpening/editing to gemini-1.5-flash
+    model_id = "gemini-1.5-flash"
 
     outline = "\n".join(
         f"  Slide {i + 1}: {t}" for i, t in enumerate(req.all_slide_titles)
@@ -124,13 +217,13 @@ def regenerate_single_slide(req: RegenerateSlideRequest) -> EpiphanySlide:
     )
 
     response = client.models.generate_content(
-        model=req.model or "gemini-3.5-flash",
+        model=model_id,
         contents=user_prompt,
         config=types.GenerateContentConfig(
             system_instruction=EPIPHANY_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_schema=EpiphanySlide,
-            temperature=0.8,
+            temperature=0.7,
         ),
     )
 

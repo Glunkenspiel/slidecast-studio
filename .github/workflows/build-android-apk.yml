@@ -31,12 +31,13 @@ jobs:
           gradle assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ConveyorBelt.apk
 
-      - name: Package Full Project ZIP (Source + Compiled APK)
+      - name: Package ConveyorBelt-Optimized.zip (Source + Compiled APK)
         run: |
           mkdir -p dist_stage/conveyor-belt
           git archive HEAD | tar -x -C dist_stage/conveyor-belt
           cp android/ConveyorBelt.apk dist_stage/conveyor-belt/ConveyorBelt.apk
-          (cd dist_stage && zip -r -9 ../ConveyorBelt-Full-Project.zip conveyor-belt)
+          (cd dist_stage && zip -r -9 ../ConveyorBelt-Optimized.zip conveyor-belt/)
+          cp ConveyorBelt-Optimized.zip ConveyorBelt-Full-Project.zip
           rm -rf dist_stage
 
       - name: Upload APK & Project ZIP Artifacts
@@ -45,16 +46,17 @@ jobs:
           name: ConveyorBelt-Bundle
           path: |
             android/ConveyorBelt.apk
+            ConveyorBelt-Optimized.zip
             ConveyorBelt-Full-Project.zip
 
-      - name: Publish Latest Release APK & Full Project ZIP
+      - name: Publish Latest Release APK & Optimized ZIP
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view v1.1.0 >/dev/null 2>&1; then
-            gh release upload v1.1.0 android/ConveyorBelt.apk ConveyorBelt-Full-Project.zip --clobber
+            gh release upload v1.1.0 android/ConveyorBelt.apk ConveyorBelt-Optimized.zip ConveyorBelt-Full-Project.zip --clobber
           else
-            gh release create v1.1.0 android/ConveyorBelt.apk ConveyorBelt-Full-Project.zip \
-              --title "Conveyor Belt — APK & Full Project Bundle" \
-              --notes "Direct one-tap downloads for ConveyorBelt.apk and ConveyorBelt-Full-Project.zip (full Python FastAPI web studio + Kotlin Android source + pre-built APK)."
+            gh release create v1.1.0 android/ConveyorBelt.apk ConveyorBelt-Optimized.zip ConveyorBelt-Full-Project.zip \
+              --title "Conveyor Belt — Split-Brain Optimized APK & Project ZIP" \
+              --notes "Direct one-tap downloads for ConveyorBelt-Optimized.zip and ConveyorBelt.apk."
           fi

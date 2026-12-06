@@ -134,7 +134,8 @@ Constraints:
 - Every narration_script must build cognitive tension first, then deliver the "aha" flip.
         """.trimIndent()
 
-        val text = callGeminiApi(apiKey, model.ifBlank { "gemini-3.5-flash" }, userPrompt, planSchemaJson(), 0.75)
+        // Split-Brain Architect Task: force Pro model for structural logic & metaphor generation
+        val text = callGeminiApi(apiKey, "gemini-1.5-pro", userPrompt, planSchemaJson(), 0.7)
         PresentationPlan.parseJson(text)
     }
 
@@ -156,7 +157,8 @@ User Instructions: ${instructions.ifBlank { "Sharpen the cognitive tension and m
 Keep slide_number = ${slide.slideNumber}.
         """.trimIndent()
 
-        val text = callGeminiApi(apiKey, model.ifBlank { "gemini-3.5-flash" }, userPrompt, slideSchemaJson(), 0.8)
+        // Split-Brain Assembly Task: route single-slide edits strictly to Flash to save Pro tokens
+        val text = callGeminiApi(apiKey, "gemini-1.5-flash", userPrompt, slideSchemaJson(), 0.7)
         val parsed = JSONObject(PresentationPlan.stripCodeFences(text))
         EpiphanySlide.fromJson(parsed, slide.slideNumber).copy(slideNumber = slide.slideNumber)
     }
@@ -168,10 +170,9 @@ Keep slide_number = ${slide.slideNumber}.
         schema: JSONObject,
         temperature: Double
     ): String {
-        val candidateModels = if (model == "gemini-3.5-flash") {
-            listOf("gemini-3.5-flash", "gemini-2.5-flash")
-        } else {
-            listOf(model, "gemini-2.5-flash").distinct()
+        val candidateModels = when {
+            model.contains("pro", ignoreCase = true) -> listOf(model, "gemini-2.5-pro").distinct()
+            else -> listOf(model, "gemini-2.5-flash").distinct()
         }
 
         var lastException: RuntimeException? = null

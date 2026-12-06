@@ -364,9 +364,14 @@ class MainActivity : AppCompatActivity() {
                     for ((idx, slide) in slides.withIndex()) {
                         val wavFile = File(workDir, "slide_${idx + 1}.wav")
                         val curPct = 5 + (idx * 34 / total)
-                        val clip = if (useGeminiTts) {
-                            GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile) { waitMsg ->
-                                progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                        val clip = if (useGeminiTts && apiKey.isNotBlank()) {
+                            runCatching {
+                                GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile) { waitMsg ->
+                                    progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                                }
+                            }.getOrElse {
+                                progress(curPct, "Free Neural TTS Fallback", "Slide ${idx + 1}/$total: Quota/key low — falling back to free Google Neural TTS...")
+                                ttsEngine.synthesizeSlide(slide.narrationScript, "default", wavFile)
                             }
                         } else {
                             ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)

@@ -1,18 +1,28 @@
-"""Neural Text-to-Speech synthesis (edge-tts + optional Google Cloud TTS) with SRT captions."""
+"""Neural Text-to-Speech synthesis with free edge-tts CLI drafting default ('en-US-ChristopherNeural')
+and optional Google Cloud TTS premium routing + SRT caption timing.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-import edge_tts
 
+DEFAULT_DRAFT_VOICE = "en-US-ChristopherNeural"
 
 VOICE_CATALOG: list[dict[str, str]] = [
+    {
+        "id": "en-US-ChristopherNeural",
+        "name": "Christopher",
+        "gender": "Male",
+        "accent": "US English",
+        "style": "Authoritative, natural narrator (Free Drafting Default)",
+        "gcp_voice": "en-US-Neural2-D",
+    },
     {
         "id": "en-US-AndrewNeural",
         "name": "Andrew",
@@ -135,7 +145,7 @@ def _group_word_boundaries(boundaries: list[tuple[float, float, str]], max_words
 
 
 def _fallback_proportional_cues(text: str, duration_sec: float) -> list[CaptionCue]:
-    """Build proportional caption cues when word-level timings aren't emitted."""
+    """Build proportional caption cues from spoken script and probed audio duration."""
     words = text.split()
     if not words:
         return []
@@ -156,42 +166,71 @@ def _clean_script(text: str) -> str:
     return cleaned or "Thank you for watching."
 
 
-async def synthesize_with_edge_tts(text: str, voice: str, output_mp3: Path) -> SlideAudioResult:
-    """Synthesize speech with edge-tts and collect synced caption cues."""
+async def _generate_edge_tts_audio(
+    text: str,
+    output_path: str,
+    voice: str = DEFAULT_DRAFT_VOICE,
+) -> str:
+    """
+    Uses Microsoft's free edge-tts neural voices via terminal subprocess CLI.
+    Defaults to 'en-US-ChristopherNeural' for zero-cost drafting/dogfooding.
+    """
     cleaned = _clean_script(text)
-    communicate = edge_tts.Communicate(cleaned, voice=voice)
+    selected_voice = (voice or "").strip() or DEFAULT_DRAFT_VOICE
+    if not selected_voice.endswith("Neural"):
+        selected_voice = DEFAULT_DRAFT_VOICE
 
-    word_boundaries: list[tuple[float, float, str]] = []
-    sentence_cues: list[CaptionCue] = []
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 
-    output_mp3.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_mp3, "wb") as f:
-        async for chunk in communicate.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                f.write(chunk["data"])
-            elif ctype == "WordBoundary":
-                start_s = chunk["offset"] / 10_000_000.0
-                dur_s = chunk["duration"] / 10_000_000.0
-                word = str(chunk.get("text", "")).strip()
-                if word:
-                    word_boundaries.append((start_s, start_s + dur_s, word))
-            elif ctype == "SentenceBoundary":
-                start_s = chunk["offset"] / 10_000_000.0
-                dur_s = chunk["duration"] / 10_000_000.0
-                sent = str(chunk.get("text", "")).strip()
-                if sent:
-                    sentence_cues.append(CaptionCue(start_s, start_s + dur_s, sent))
+    process = await asyncio.create_subprocess_exec(
+        "edge-tts",
+        "--voice",
+        selected_voice,
+        "--text",
+        cleaned,
+        "--write-media",
+        str(output_path),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
 
-    duration = probe_audio_duration(output_mp3)
-    if word_boundaries:
-        cues = _group_word_boundaries(word_boundaries)
-    elif sentence_cues:
-        cues = sentence_cues
-    else:
-        cues = _fallback_proportional_cues(cleaned, duration)
+    _, stderr = await process.communicate()
 
-    return SlideAudioResult(audio_path=output_mp3, duration_sec=duration, cues=cues)
+    if process.returncode != 0:
+        error_msg = stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Edge-TTS failed to generate audio: {error_msg}")
+
+    return str(output_path)
+
+
+async def _generate_premium_audio(
+    text: str,
+    output_path: str,
+    voice: str = DEFAULT_DRAFT_VOICE,
+) -> str:
+    """Generate audio via Google Cloud Text-to-Speech when premium voice & credentials are active."""
+    res = await asyncio.to_thread(synthesize_with_gcp_tts, text, voice, Path(output_path))
+    return str(res.audio_path)
+
+
+async def generate_audio(
+    text: str,
+    output_path: str,
+    use_premium_voice: bool = False,
+    voice: str = DEFAULT_DRAFT_VOICE,
+) -> str:
+    """
+    Routes TTS generation based on available budget/premium flag.
+    Defaults to free 'edge-tts' ('en-US-ChristopherNeural') for dogfooding/drafting,
+    bypassing premium APIs when tokens or credentials are low or unavailable.
+    """
+    if use_premium_voice and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        try:
+            return await _generate_premium_audio(text, output_path, voice=voice)
+        except Exception:
+            # Automatically fall back to free edge-tts if premium quota/tokens/credentials fail
+            return await _generate_edge_tts_audio(text, output_path, voice=DEFAULT_DRAFT_VOICE)
+    return await _generate_edge_tts_audio(text, output_path, voice=voice)
 
 
 def synthesize_with_gcp_tts(text: str, voice: str, output_mp3: Path) -> SlideAudioResult:
@@ -206,7 +245,6 @@ def synthesize_with_gcp_tts(text: str, voice: str, output_mp3: Path) -> SlideAud
             "google-cloud-texttospeech is not installed. Run: pip install google-cloud-texttospeech"
         ) from exc
 
-    # Map edge voice ID to GCP Neural2 voice if needed
     gcp_voice_name = voice
     for item in VOICE_CATALOG:
         if item["id"] == voice:
@@ -239,12 +277,30 @@ def synthesize_with_gcp_tts(text: str, voice: str, output_mp3: Path) -> SlideAud
 
 
 async def synthesize_slide_audio(
-    text: str, voice: str, output_mp3: Path, provider: str = "edge"
+    text: str,
+    voice: str = DEFAULT_DRAFT_VOICE,
+    output_mp3: Path = Path("slide.mp3"),
+    provider: str = "edge",
+    use_premium_voice: bool = False,
 ) -> SlideAudioResult:
-    """Dispatch synthesis to edge-tts or Google Cloud TTS."""
-    if provider == "gcp":
-        return synthesize_with_gcp_tts(text, voice, output_mp3)
-    return await synthesize_with_edge_tts(text, voice, output_mp3)
+    """
+    Main slide audio generation entrypoint: defaults to free edge-tts CLI subprocess
+    ('en-US-ChristopherNeural') for drafting/dogfooding, bypassing premium APIs unless
+    explicitly requested with valid credentials (and falling back to edge-tts on failure).
+    """
+    cleaned = _clean_script(text)
+    wants_premium = use_premium_voice or (provider == "gcp")
+
+    await generate_audio(
+        text=cleaned,
+        output_path=str(output_mp3),
+        use_premium_voice=wants_premium,
+        voice=voice or DEFAULT_DRAFT_VOICE,
+    )
+
+    duration = probe_audio_duration(output_mp3)
+    cues = _fallback_proportional_cues(cleaned, duration)
+    return SlideAudioResult(audio_path=output_mp3, duration_sec=duration, cues=cues)
 
 
 def format_srt_timestamp(seconds: float) -> str:

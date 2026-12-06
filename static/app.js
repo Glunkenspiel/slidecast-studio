@@ -27,13 +27,13 @@
     deckId: null,
     themeInput: '',
     storyInput: '',
-    voice: 'en-US-AndrewNeural',
+    voice: 'en-US-ChristopherNeural',
     ttsProvider: 'edge',
     slideTheme: 'obsidian',
     plan: null, // { deck_title, slides: [...] }
     splashStyle: localStorage.getItem('slidecast_splash_style') || 'edison',
     apiKey: localStorage.getItem('slidecast_gemini_key') || '',
-    model: localStorage.getItem('slidecast_gemini_model') || 'gemini-3.5-flash',
+    model: localStorage.getItem('slidecast_gemini_model') || 'gemini-1.5-pro',
     eventSource: null,
     previewTimers: new Map(),
   };

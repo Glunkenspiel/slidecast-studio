@@ -1,4 +1,4 @@
-"""Pydantic schemas for SlideCast Studio (Epiphany Tension-to-Flip Framework)."""
+"""Pydantic schemas for Conveyor Belt (Epiphany Tension-to-Flip + Split-Brain Routing)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ LayoutType = Literal[
     "value-inversion",
     "action-roadmap",
 ]
+
+SplashStyle = Literal["edison", "arctic_fox", "minimalist", "falling_bulb", "none"]
 
 
 class EpiphanySlide(BaseModel):
@@ -37,9 +39,9 @@ class GenerateRequest(BaseModel):
     theme: str = Field(..., min_length=2, description="Main topic or theme of the presentation")
     story_angle: str = Field(..., min_length=2, description="Narrative angle, audience, and key points")
     target_duration_minutes: float = Field(default=5.0, ge=1.0, le=20.0)
-    voice: str = Field(default="en-US-AndrewNeural")
+    voice: str = Field(default="en-US-ChristopherNeural")
     api_key: Optional[str] = Field(default=None, description="Optional Gemini API key override")
-    model: str = Field(default="gemini-3.5-flash")
+    model: str = Field(default="gemini-1.5-pro")
 
 
 class RegenerateSlideRequest(BaseModel):
@@ -50,23 +52,21 @@ class RegenerateSlideRequest(BaseModel):
     all_slide_titles: list[str] = Field(default_factory=list)
     instructions: str = Field(default="", description="Optional user guidance for regeneration")
     api_key: Optional[str] = Field(default=None)
-    model: str = Field(default="gemini-3.5-flash")
+    model: str = Field(default="gemini-1.5-flash")
 
 
 class SaveDeckRequest(BaseModel):
     deck_id: Optional[str] = None
     plan: PresentationPlan
-    voice: str = "en-US-AndrewNeural"
+    voice: str = "en-US-ChristopherNeural"
     slide_theme: str = "obsidian"
-
-
-SplashStyle = Literal["edison", "arctic_fox", "minimalist", "falling_bulb", "none"]
 
 
 class RenderRequest(BaseModel):
     plan: PresentationPlan
-    voice: str = Field(default="en-US-AndrewNeural")
+    voice: str = Field(default="en-US-ChristopherNeural")
     tts_provider: Literal["edge", "gcp"] = Field(default="edge")
+    use_premium_voice: bool = Field(default=False)
     slide_theme: Literal["obsidian", "slate", "ivory", "emerald"] = Field(default="obsidian")
     burn_captions: bool = Field(default=True)
     crossfade_seconds: float = Field(default=0.45, ge=0.0, le=1.5)
@@ -75,10 +75,11 @@ class RenderRequest(BaseModel):
 
 
 class VoicePreviewRequest(BaseModel):
-    voice: str = Field(default="en-US-AndrewNeural")
+    voice: str = Field(default="en-US-ChristopherNeural")
     tts_provider: Literal["edge", "gcp"] = Field(default="edge")
+    use_premium_voice: bool = Field(default=False)
     text: str = Field(
-        default="Welcome to SlideCast Studio. Your story, engineered for clarity and narrated in crisp HD."
+        default="Welcome to Conveyor Belt. Your story, engineered for clarity and narrated in crisp HD."
     )
 
 

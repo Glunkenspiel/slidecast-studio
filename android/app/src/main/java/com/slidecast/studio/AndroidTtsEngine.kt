@@ -230,7 +230,8 @@ class AndroidTtsEngine(context: Context) {
             put("label", "System Default Voice")
         })
 
-        val recommended = if (hasApiKey) "gemini:Kore" else bestAndroidVoiceId
+        // Default to free Google HD WaveNet / Device Neural voice to save Gemini TTS tokens during drafting
+        val recommended = bestAndroidVoiceId
         return JSONObject().apply {
             put("voices", arr)
             put("recommended", recommended)

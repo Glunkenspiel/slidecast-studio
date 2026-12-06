@@ -159,7 +159,73 @@ def test_full_render_pipeline() -> None:
     asyncio.run(_run_render_pipeline_check())
 
 
+def test_split_brain_routing_and_tts_fallback() -> None:
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from app import gemini_service, tts_service
+    from app.schemas import GenerateRequest, RegenerateSlideRequest
+
+    recorded_models: list[str] = []
+
+    class DummyResp:
+        def __init__(self, parsed_obj, text_val: str = "{}") -> None:
+            self.parsed = parsed_obj
+            self.text = text_val
+
+    fake_client = MagicMock()
+
+    def fake_generate_content(*, model: str, contents, config):
+        recorded_models.append(model)
+        if model == "gemini-1.5-pro":
+            return DummyResp(SAMPLE_DECK.model_copy(deep=True), SAMPLE_DECK.model_dump_json())
+        return DummyResp(SAMPLE_DECK.slides[0].model_copy(deep=True), SAMPLE_DECK.slides[0].model_dump_json())
+
+    fake_client.models.generate_content.side_effect = fake_generate_content
+
+    with patch.object(gemini_service, "_get_client", return_value=fake_client):
+        # Architect routes -> strictly gemini-1.5-pro
+        gemini_service.generate_presentation_plan(
+            GenerateRequest(theme="Split Brain", story_angle="Save tokens", model="ignored-override")
+        )
+        gemini_service.generate_storyboard("Split Brain", "Save tokens", 5)
+
+        # Assembly routes -> strictly gemini-1.5-flash
+        gemini_service.regenerate_single_slide(
+            RegenerateSlideRequest(
+                deck_title="Test",
+                slide=SAMPLE_DECK.slides[0],
+                instructions="Tighten headline",
+                model="ignored-override",
+            )
+        )
+        gemini_service.sharpen_slide(SAMPLE_DECK.slides[0].model_dump(), "Tighten headline")
+
+    assert recorded_models == [
+        "gemini-1.5-pro",
+        "gemini-1.5-pro",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash",
+    ], f"Unexpected model routing: {recorded_models}"
+
+    # Verify TTS fallback invokes edge-tts CLI subprocess with en-US-ChristopherNeural by default
+    recorded_cmd: list[tuple] = []
+
+    async def fake_exec(*args, **kwargs):
+        recorded_cmd.append(args)
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.communicate = AsyncMock(return_value=(b"", b""))
+        return proc
+
+    with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
+        out = asyncio.run(tts_service.generate_audio("Hello from Conveyor Belt.", "/tmp/test_cb_draft.mp3"))
+        assert out == "/tmp/test_cb_draft.mp3"
+
+    assert recorded_cmd[0][:4] == ("edge-tts", "--voice", "en-US-ChristopherNeural", "--text")
+
+
 if __name__ == "__main__":
+    test_split_brain_routing_and_tts_fallback()
     test_api_endpoints_and_all_epiphany_layouts()
     test_full_render_pipeline()
-    print("ALL EPIPHANY PIPELINE TESTS PASSED!")
+    print("ALL EPIPHANY PIPELINE & SPLIT-BRAIN TESTS PASSED!")
+

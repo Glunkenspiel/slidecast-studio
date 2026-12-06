@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer warm 2200K filament aura -->
+    <path android:pathData="M56,43 m-32,0 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="56"
+                android:centerY="43"
+                android:gradientRadius="32"
+                android:startColor="#95FFBE55"
+                android:centerColor="#45EE8420"
+                android:endColor="#00D26414" />
+        </aapt:attr>
+    </path>
+
+    <!-- Geared Mechanical Conveyor Belt (inclined slightly downward left-to-right like splash) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="66"
+        android:rotation="2.2">
+
+        <!-- Heavy cast-iron side girder with warm brass rim -->
+        <path
+            android:fillColor="#FF1C1B1A"
+            android:strokeColor="#FFB68438"
+            android:strokeWidth="1.4"
+            android:pathData="M24,60 H84 A6.5,6.5 0 0,1 90.5,66.5 V66.5 A6.5,6.5 0 0,1 84,73 H24 A6.5,6.5 0 0,1 17.5,66.5 V66.5 A6.5,6.5 0 0,1 24,60 Z" />
+
+        <!-- Warm amber sheen pool on steel slats underneath the Edison bulb -->
+        <path android:pathData="M30,58 H80 V64 H30 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="56"
+                    android:centerY="60"
+                    android:gradientRadius="24"
+                    android:startColor="#A6FFAE3E"
+                    android:endColor="#00FF9628" />
+            </aapt:attr>
+        </path>
+
+        <!-- Articulated metal conveyor slats along the top surface -->
+        <path
+            android:fillColor="#FF7A5F3C"
+            android:pathData="M26,57.4 H32.5 V59.8 H26 Z M35,57.4 H41.5 V59.8 H35 Z M44,57.4 H50.5 V59.8 H44 Z" />
+        <path
+            android:fillColor="#FFCE9244"
+            android:pathData="M53,57.4 H59.5 V59.8 H53 Z M62,57.4 H68.5 V59.8 H62 Z" />
+        <path
+            android:fillColor="#FF7A5F3C"
+            android:pathData="M71,57.4 H77.5 V59.8 H71 Z M80,57.4 H84.5 V59.8 H80 Z" />
+
+        <!-- Left Drive Sprocket Wheel -->
+        <path
+            android:fillColor="#FF242220"
+            android:strokeColor="#FFB88A44"
+            android:strokeWidth="1.2"
+            android:pathData="M24.5,66.5 m-6.2,0 a6.2,6.2 0 1,0 12.4,0 a6.2,6.2 0 1,0 -12.4,0" />
+        <path
+            android:strokeColor="#FF96754A"
+            android:strokeWidth="1.0"
+            android:pathData="M19.5,66.5 H29.5 M24.5,61.5 V71.5 M21,63 L28,70 M21,70 L28,63" />
+        <path
+            android:fillColor="#FFB8863C"
+            android:pathData="M24.5,66.5 m-2.1,0 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0" />
+
+        <!-- Center Steel Idler Rollers + Brass Axle Hubs -->
+        <path
+            android:fillColor="#FF2A2724"
+            android:strokeColor="#FF8E7452"
+            android:strokeWidth="1.0"
+            android:pathData="M42,66.5 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0 M54,66.5 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0 M66,66.5 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" />
+        <path
+            android:fillColor="#FFA8844E"
+            android:pathData="M42,66.5 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0 M54,66.5 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0 M66,66.5 m-1.3,0 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0" />
+
+        <!-- Right Drive Sprocket Wheel -->
+        <path
+            android:fillColor="#FF242220"
+            android:strokeColor="#FFB88A44"
+            android:strokeWidth="1.2"
+            android:pathData="M83.5,66.5 m-6.2,0 a6.2,6.2 0 1,0 12.4,0 a6.2,6.2 0 1,0 -12.4,0" />
+        <path
+            android:strokeColor="#FF96754A"
+            android:strokeWidth="1.0"
+            android:pathData="M78.5,66.5 H88.5 M83.5,61.5 V71.5 M80,63 L87,70 M80,70 L87,63" />
+        <path
+            android:fillColor="#FFB8863C"
+            android:pathData="M83.5,66.5 m-2.1,0 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0" />
+
+        <!-- Horizontal Antique ST64 Squirrel-Cage Edison Bulb rolling on slats -->
+        <group
+            android:translateX="55"
+            android:translateY="44"
+            android:rotation="-1.5">
+
+            <!-- Black vitrite contact tip -->
+            <path
+                android:fillColor="#FF161413"
+                android:pathData="M-24,-3.2 L-27.5,-1.8 L-27.5,1.8 L-24,3.2 Z" />
+
+            <!-- Antique Brass E26 Threaded Screw Base -->
+            <path android:pathData="M-24,-6.2 H-13.5 A1.2,1.2 0 0,1 -12.3,-5 V5 A1.2,1.2 0 0,1 -13.5,6.2 H-24 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="linear"
+                        android:startX="-24"
+                        android:startY="-6.2"
+                        android:endX="-24"
+                        android:endY="6.2"
+                        android:startColor="#FFD0A65A"
+                        android:centerColor="#FF987032"
+                        android:endColor="#FF583E1A" />
+                </aapt:attr>
+            </path>
+            <!-- Brass screw thread ridges & collar -->
+            <path
+                android:strokeColor="#FF5A3D17"
+                android:strokeWidth="0.9"
+                android:pathData="M-21.5,-5.8 L-20.5,5.8 M-18.8,-5.8 L-17.8,5.8 M-16.1,-5.8 L-15.1,5.8" />
+            <path
+                android:strokeColor="#FFE2BE78"
+                android:strokeWidth="0.8"
+                android:pathData="M-12.6,-6.4 V6.4" />
+
+            <!-- Smoked-amber hand-blown ST64 teardrop glass envelope -->
+            <path
+                android:fillColor="#40FFB23A"
+                android:strokeColor="#FFF7C873"
+                android:strokeWidth="1.25"
+                android:pathData="M-12.5,-6.4 C-6,-6.8 -3,-12.8 6.5,-12.8 C16.5,-12.8 23.5,-8.2 26.5,-2.6 C27.4,-0.9 28.8,-0.6 28.8,0 C28.8,0.6 27.4,0.9 26.5,2.6 C23.5,8.2 16.5,12.8 6.5,12.8 C-3,12.8 -6,6.8 -12.5,6.4 Z" />
+
+            <!-- Upper glass specular highlight arc -->
+            <path
+                android:strokeColor="#88FFF4D6"
+                android:strokeWidth="1.0"
+                android:strokeLineCap="round"
+                android:pathData="M-3,-8.6 C4,-10.8 14,-10.2 20.5,-5.6" />
+
+            <!-- Inner glass pinch stem & central filament arbor -->
+            <path
+                android:strokeColor="#B8D49E5A"
+                android:strokeWidth="0.9"
+                android:pathData="M-11.5,0 H11.5 M-7,-2.2 L-2,0 L-7,2.2" />
+
+            <!-- Glowing 2200K Squirrel-Cage Tungsten/Carbon Filament Loops -->
+            <path
+                android:strokeColor="#AAFF9420"
+                android:strokeWidth="2.8"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M-1.5,-5.5 L14,-7.2 L17.5,0 L14,7.2 L-1.5,5.5 M2,-3.2 L15.2,-4.0 M2,3.2 L15.2,4.0 M-2,0 H17" />
+            <path
+                android:strokeColor="#FFFFEA9F"
+                android:strokeWidth="1.1"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M-1.5,-5.5 L14,-7.2 L17.5,0 L14,7.2 L-1.5,5.5 M2,-3.2 L15.2,-4.0 M2,3.2 L15.2,4.0 M-2,0 H17" />
+        </group>
+    </group>
+</vector>

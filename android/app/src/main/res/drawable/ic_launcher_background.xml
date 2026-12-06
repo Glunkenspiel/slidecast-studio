@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Dark workshop iron backdrop matching Edison splash -->
+    <path
+        android:fillColor="#FF0A0908"
+        android:pathData="M0,0 H108 V108 H0 Z" />
+
+    <!-- Subtle workshop vertical columns -->
+    <path
+        android:fillColor="#2D1C1A18"
+        android:pathData="M10,0 H16 V108 H10 Z M92,0 H98 V108 H92 Z" />
+
+    <!-- Warm 2200K candlelight ambient radial glow behind the Edison bulb -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="56"
+                android:centerY="44"
+                android:gradientRadius="56"
+                android:startColor="#78FFA834"
+                android:centerColor="#2EB86018"
+                android:endColor="#000A0908" />
+        </aapt:attr>
+    </path>
+</vector>

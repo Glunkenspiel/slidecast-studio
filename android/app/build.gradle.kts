@@ -3,6 +3,20 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+fun resolveBuildSeq(): Int {
+    val gitCount = runCatching {
+        val proc = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+            .directory(project.rootDir.parentFile)
+            .redirectErrorStream(true)
+            .start()
+        proc.inputStream.bufferedReader().readText().trim().toIntOrNull()
+    }.getOrNull() ?: 0
+    val runNum = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+    return maxOf(gitCount, runNum, 24)
+}
+
+val buildSeq = resolveBuildSeq()
+
 android {
     namespace = "com.slidecast.studio"
     compileSdk = 35
@@ -11,12 +25,32 @@ android {
         applicationId = "com.slidecast.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 100 + buildSeq
+        versionName = "1.1.$buildSeq"
+    }
+
+    signingConfigs {
+        val persistentKeystore = file("conveyorbelt.keystore")
+        getByName("debug") {
+            storeFile = persistentKeystore
+            storePassword = "conveyorbelt123"
+            keyAlias = "conveyorbelt"
+            keyPassword = "conveyorbelt123"
+        }
+        create("release") {
+            storeFile = persistentKeystore
+            storePassword = "conveyorbelt123"
+            keyAlias = "conveyorbelt"
+            keyPassword = "conveyorbelt123"
+        }
     }
 
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

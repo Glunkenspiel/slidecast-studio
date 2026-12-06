@@ -671,6 +671,8 @@
       } else {
         toast(d.error || 'Audition failed.');
       }
+    } else if (ev.type === 'voice_fallback') {
+      toast(d.message || 'Voice changed — restarting narration from Slide 1 for consistency.');
     } else if (ev.type === 'bgm_selected') {
       if (d.ok) {
         $('bgm-lbl').textContent = `${d.filename} (${d.size_kb} KB)`;

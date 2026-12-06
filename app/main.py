@@ -338,28 +338,54 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
         for i, s in enumerate(slides, start=1):
             s.slide_number = i
 
-        # Step 1: Synthesize TTS audio (defaults to free edge-tts 'en-US-ChristopherNeural' for drafting)
+        # Step 1: Synthesize TTS audio with strict voice consistency
+        # If premium TTS fails mid-deck, notify in logs, switch to free edge-tts, and restart from Slide 1
         use_premium = req.use_premium_voice or (req.tts_provider == "gcp")
         active_voice = req.voice or "en-US-ChristopherNeural"
-        mode_label = "Premium GCP TTS" if use_premium else "Free Edge-TTS Drafting"
-        job.log(f"Synthesizing narration for {total} slides ({mode_label} · {active_voice})...", 5, "TTS Narration")
+        fallback_applied = False
         audio_results: list[SlideAudioResult] = []
-        for idx, slide in enumerate(slides, start=1):
-            mp3_path = audio_dir / f"slide_{idx:03d}.mp3"
-            res = await synthesize_slide_audio(
-                text=slide.narration_script,
-                voice=active_voice,
-                output_mp3=mp3_path,
-                provider="gcp" if use_premium else "edge",
-                use_premium_voice=use_premium,
-            )
-            audio_results.append(res)
-            pct = 5 + int((idx / total) * 40)
-            job.log(
-                f"Audio ready for Slide {idx}/{total} ({res.duration_sec:.1f}s)",
-                pct,
-                "TTS Narration",
-            )
+
+        while True:
+            audio_results.clear()
+            mode_label = "Premium GCP TTS" if use_premium else "Free Edge-TTS Drafting"
+            job.log(f"Synthesizing narration for {total} slides ({mode_label} · {active_voice})...", 5, "TTS Narration")
+            failed_idx = -1
+            fail_err = ""
+            for idx, slide in enumerate(slides, start=1):
+                mp3_path = audio_dir / f"slide_{idx:03d}.mp3"
+                try:
+                    res = await synthesize_slide_audio(
+                        text=slide.narration_script,
+                        voice=active_voice,
+                        output_mp3=mp3_path,
+                        provider="gcp" if use_premium else "edge",
+                        use_premium_voice=use_premium,
+                    )
+                except Exception as exc:
+                    failed_idx = idx
+                    fail_err = str(exc)
+                    break
+                audio_results.append(res)
+                pct = 5 + int((idx / total) * 40)
+                job.log(
+                    f"Audio ready for Slide {idx}/{total} ({res.duration_sec:.1f}s)",
+                    pct,
+                    "TTS Narration",
+                )
+
+            if failed_idx == -1:
+                break
+            if not fallback_applied and (use_premium or active_voice != "en-US-ChristopherNeural"):
+                fallback_applied = True
+                use_premium = False
+                active_voice = "en-US-ChristopherNeural"
+                job.log(
+                    f"Voice failed on Slide {failed_idx} ({fail_err}). Switching to {active_voice} and restarting from Slide 1 so all slides match.",
+                    5,
+                    "Voice Fallback (Restarting)",
+                )
+            else:
+                raise RuntimeError(f"TTS failed on Slide {failed_idx}: {fail_err}")
 
         # Step 2: Render 1920x1080 PNG slides via Playwright (45% -> 75%)
         job.log("Launching Playwright Chromium to render 1920x1080 slides...", 48, "Slide Capture")

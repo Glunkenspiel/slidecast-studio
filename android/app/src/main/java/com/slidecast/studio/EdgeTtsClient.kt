@@ -410,15 +410,26 @@ object EdgeTtsClient {
 
     private fun sha256Init(salt: ByteArray): UIntArray {
         val w = UIntArray(64)
-        for (i in 0 until 14) w[i] = SHA256_SCHEDULE[i]
-        val w14 = ((0x73u shl 24) or ((salt[0].toUInt() and 0xFFu) shl 16) or
-            ((salt[1].toUInt() and 0xFFu) shl 8) or (salt[2].toUInt() and 0xFFu))
-        val w15 = (((salt[3].toUInt() and 0xFFu) shl 24) or ((salt[4].toUInt() and 0xFFu) shl 16) or
-            ((salt[5].toUInt() and 0xFFu) shl 8) or (salt[6].toUInt() and 0xFFu))
-        w[14] = w14
-        w[15] = w15
+        // words[0..13] are 0u; words[14] = big-endian 3 bytes salt[0..2]; words[15] = big-endian 4 bytes salt[3..6]
+        w[14] = ((salt[0].toUInt() and 0xFFu) shl 16) or
+            ((salt[1].toUInt() and 0xFFu) shl 8) or
+            (salt[2].toUInt() and 0xFFu)
+        w[15] = ((salt[3].toUInt() and 0xFFu) shl 24) or
+            ((salt[4].toUInt() and 0xFFu) shl 16) or
+            ((salt[5].toUInt() and 0xFFu) shl 8) or
+            (salt[6].toUInt() and 0xFFu)
         for (i in 16 until 30) {
-            w[i] = sigma1(w[i - 2]) + w[i - 7] + sigma0(w[i - 15]) + w[i - 16]
+            var value = SHA256_SCHEDULE[i - 16]
+            if (i - 2 >= 14) {
+                value += if (i == 16) (sigma1(w[i - 2]) xor SHA256_SIGMA1_ADJ) else sigma1(w[i - 2])
+            }
+            if (i - 7 >= 14) {
+                value += w[i - 7]
+            }
+            if (i - 15 >= 14) {
+                value += if (i == 29) (sigma0(w[i - 15]) xor SHA256_SIGMA0_ADJ) else sigma0(w[i - 15])
+            }
+            w[i] = value
         }
         w[30] = sigma1(w[28]) + w[23] + sigma0(w[15]) + w[14] + SHA256_ADJ - SHA256_K[14]
         for (i in 31 until 64) {

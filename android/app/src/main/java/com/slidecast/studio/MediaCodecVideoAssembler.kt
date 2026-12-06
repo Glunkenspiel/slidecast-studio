@@ -149,14 +149,15 @@ object MediaCodecVideoAssembler {
         }
         val totalDurationSec = cursor
 
-        // 1b. Mix optional background MP3 (automatically fades out at the end if longer than the video)
+        // 1b. Mix optional background MP3 after intro splash (loops if short, fades out smoothly at end)
         val effectivePcmFile = if (bgmFile != null && bgmFile.exists() && bgmVolume > 0.005f) {
-            onProgress(48, "Mixing background MP3 (${(bgmVolume * 100).roundToInt()}% vol)...")
+            onProgress(48, "Mixing background MP3 after intro (${(bgmVolume * 100).roundToInt()}% vol)...")
             val mixedFile = File(workDir, "full_pcm_mixed.raw")
             mixBackgroundMp3IntoPcm(
                 narrationPcmFile = rawPcmFile,
                 bgmFile = bgmFile,
                 bgmVolume = bgmVolume.coerceIn(0f, 1f),
+                introDurationSec = introDur,
                 totalDurationSec = totalDurationSec,
                 outMixedPcmFile = mixedFile
             )
@@ -217,30 +218,34 @@ object MediaCodecVideoAssembler {
 
     /**
      * Decodes an uploaded MP3/audio file natively via MediaCodec, resamples to 44.1kHz stereo,
-     * and mixes it under the narration track. If the MP3 is longer than the video, it smoothly
-     * fades out over the final 2.5 seconds.
+     * and mixes it under the slides narration:
+     *  - Silent during the intro splash (0 .. introDurationSec)
+     *  - Loops seamlessly if shorter than the slides section
+     *  - Fades in gently at Slide 1 and fades out smoothly over the final 2.5 seconds
      */
     private fun mixBackgroundMp3IntoPcm(
         narrationPcmFile: File,
         bgmFile: File,
         bgmVolume: Float,
+        introDurationSec: Double,
         totalDurationSec: Double,
         outMixedPcmFile: File
     ) {
-        val decoded = EdgeTtsClient.decodeAudioFileToPcm(bgmFile, maxDecodeSec = totalDurationSec + 0.5)
+        val slidesDurationSec = maxOf(0.5, totalDurationSec - introDurationSec)
+        val decoded = EdgeTtsClient.decodeAudioFileToPcm(bgmFile, maxDecodeSec = slidesDurationSec + 0.5)
         val bgmStereo = resampleToTargetStereo(decoded.pcmBytes, decoded.sampleRate, decoded.channels)
         val bgmFrames = bgmStereo.size / 4
+        if (bgmFrames <= 0) {
+            narrationPcmFile.copyTo(outMixedPcmFile, overwrite = true)
+            return
+        }
         val bgmBuf = ByteBuffer.wrap(bgmStereo).order(ByteOrder.LITTLE_ENDIAN)
 
+        val introFrames = (introDurationSec * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(0)
         val totalVideoFrames = (totalDurationSec * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
-        val fadeInFrames = (minOf(0.6, totalDurationSec * 0.1) * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
-        val shouldFadeOut = decoded.sourceFullDurationSec > totalDurationSec || bgmFrames > totalVideoFrames
-        val fadeOutFrames = if (shouldFadeOut) {
-            (minOf(2.5, maxOf(0.5, totalDurationSec * 0.22)) * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
-        } else {
-            0
-        }
-        val fadeOutStartFrame = (totalVideoFrames - fadeOutFrames).coerceAtLeast(0)
+        val fadeInFrames = (minOf(0.6, slidesDurationSec * 0.1) * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
+        val fadeOutFrames = (minOf(2.5, maxOf(0.5, slidesDurationSec * 0.22)) * TARGET_SAMPLE_RATE).roundToInt().coerceAtLeast(1)
+        val fadeOutStartFrame = (totalVideoFrames - fadeOutFrames).coerceAtLeast(introFrames)
 
         val chunkBytes = ByteArray(16384)
         var frameIdx = 0
@@ -254,19 +259,21 @@ object MediaCodecVideoAssembler {
                     val bb = ByteBuffer.wrap(chunkBytes, 0, validBytes).order(ByteOrder.LITTLE_ENDIAN)
                     var pos = 0
                     while (pos < validBytes) {
-                        var l = bb.getShort(pos).toInt()
-                        var r = bb.getShort(pos + 2).toInt()
-                        if (frameIdx < bgmFrames) {
+                        if (frameIdx >= introFrames) {
+                            var l = bb.getShort(pos).toInt()
+                            var r = bb.getShort(pos + 2).toInt()
+                            val bgmOffset = frameIdx - introFrames
+                            val loopedFrame = bgmOffset % bgmFrames
                             var gain = bgmVolume.toDouble()
-                            if (frameIdx < fadeInFrames) {
-                                gain *= frameIdx.toDouble() / fadeInFrames.toDouble()
+                            if (bgmOffset < fadeInFrames) {
+                                gain *= bgmOffset.toDouble() / fadeInFrames.toDouble()
                             }
-                            if (shouldFadeOut && frameIdx >= fadeOutStartFrame) {
+                            if (frameIdx >= fadeOutStartFrame) {
                                 val rem = (totalVideoFrames - frameIdx).coerceAtLeast(0)
                                 gain *= rem.toDouble() / fadeOutFrames.toDouble()
                             }
-                            val bl = bgmBuf.getShort(frameIdx * 4).toInt()
-                            val br = bgmBuf.getShort(frameIdx * 4 + 2).toInt()
+                            val bl = bgmBuf.getShort(loopedFrame * 4).toInt()
+                            val br = bgmBuf.getShort(loopedFrame * 4 + 2).toInt()
                             l = (l + (bl * gain).roundToInt()).coerceIn(-32768, 32767)
                             r = (r + (br * gain).roundToInt()).coerceIn(-32768, 32767)
                             bb.putShort(pos, l.toShort())

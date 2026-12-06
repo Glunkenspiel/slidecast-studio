@@ -218,39 +218,38 @@ async def assemble_video(
         )
         current_mp4 = pre_bgm_mp4
 
-    # 5. Mix optional background MP3 track (fades out cleanly at end if longer than the video)
+    # 5. Mix optional background MP3 track:
+    #    - Never plays during the intro splash (delayed by intro_dur)
+    #    - Loops seamlessly if shorter than the slides section
+    #    - Fades in gently at Slide 1 and fades out smoothly at the end
     if has_bgm and bgm_path is not None:
         video_dur = probe_audio_duration(current_mp4)
-        bgm_dur = probe_audio_duration(bgm_path)
+        intro_dur = probe_audio_duration(intro_mp4) if (has_intro and intro_mp4 is not None) else 0.0
+        slides_dur = max(0.5, video_dur - intro_dur)
         vol = max(0.0, min(1.0, float(bgm_volume)))
-        fade_in = min(0.6, video_dur * 0.1)
+        fade_in = min(0.6, slides_dur * 0.1)
+        fade_out = min(2.5, max(0.5, slides_dur * 0.22))
+        fade_start = max(0.0, slides_dur - fade_out)
+        delay_ms = int(round(intro_dur * 1000.0))
 
-        if bgm_dur > video_dur:
-            fade_out = min(2.5, max(0.5, video_dur * 0.22))
-            fade_start = max(0.0, video_dur - fade_out)
-            if on_status:
-                on_status(
-                    f"Mixing background MP3 ({int(round(vol * 100))}% vol) with {fade_out:.1f}s end fade-out..."
-                )
-            bgm_filter = (
-                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"atrim=0:{video_dur:.4f},asetpts=PTS-STARTPTS,"
-                f"afade=t=in:st=0:d={fade_in:.4f},"
-                f"afade=t=out:st={fade_start:.4f}:d={fade_out:.4f},"
-                f"volume={vol:.4f}[bgm]"
+        if on_status:
+            on_status(
+                f"Mixing looped background MP3 after intro ({int(round(vol * 100))}% vol, {fade_out:.1f}s end fade-out)..."
             )
-        else:
-            if on_status:
-                on_status(f"Mixing background MP3 ({int(round(vol * 100))}% vol)...")
-            bgm_filter = (
-                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"afade=t=in:st=0:d={fade_in:.4f},"
-                f"volume={vol:.4f},apad=whole_dur={video_dur:.4f}[bgm]"
-            )
+
+        delay_part = f",adelay={delay_ms}|{delay_ms}" if delay_ms > 0 else ""
+        bgm_filter = (
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+            f"atrim=0:{slides_dur:.4f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fade_in:.4f},"
+            f"afade=t=out:st={fade_start:.4f}:d={fade_out:.4f},"
+            f"volume={vol:.4f}{delay_part},apad=whole_dur={video_dur:.4f}[bgm]"
+        )
 
         await _run_ffmpeg(
             [
                 "-i", str(current_mp4.resolve()),
+                "-stream_loop", "-1",
                 "-i", str(bgm_path.resolve()),
                 "-filter_complex",
                 f"[0:a]aresample=48000,aformat=channel_layouts=stereo[main_a];"

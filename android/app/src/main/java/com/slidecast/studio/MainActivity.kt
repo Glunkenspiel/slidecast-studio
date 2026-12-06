@@ -1,17 +1,15 @@
 package com.slidecast.studio
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.media.MediaScannerConnection
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -20,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -29,7 +28,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -59,21 +57,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private data class GallerySaveResult(
-        val savedPath: String,
-        val savedToGallery: Boolean,
-        val finalDisplayName: String,
-        val error: String? = null
-    )
-
     private lateinit var webView: WebView
     private lateinit var ttsEngine: AndroidTtsEngine
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var latestMp4File: File? = null
-    private var latestMp4DisplayName: String = "Conveyor Belt.mp4"
     private var selectedBgmFile: File? = null
     private var selectedBgmName: String? = null
     @Volatile private var selectedBgmAnalysis: BgmSmartSlicer.BgmAnalysis? = null
+
+    private val renderEventSink: (String, JSONObject) -> Unit = { evType, payload ->
+        emitJsEvent(evType, payload)
+    }
+
+    private val notificationPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     private val prefs by lazy { getSharedPreferences("slidecast_prefs", Context.MODE_PRIVATE) }
     private val rendersDir by lazy { File(cacheDir, "renders").apply { mkdirs() } }
@@ -84,7 +81,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("video/mp4")
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
-        val src = latestMp4File
+        val src = RenderJobCoordinator.latestMp4File
         if (src == null || !src.exists()) {
             emitJsEvent("video_saved_as", JSONObject().apply {
                 put("ok", false)
@@ -103,7 +100,7 @@ class MainActivity : AppCompatActivity() {
             }.onSuccess {
                 emitJsEvent("video_saved_as", JSONObject().apply {
                     put("ok", true)
-                    put("filename", resolveDisplayName(uri) ?: latestMp4DisplayName)
+                    put("filename", resolveDisplayName(uri) ?: RenderJobCoordinator.latestMp4DisplayName)
                 })
             }.onFailure { err ->
                 emitJsEvent("video_saved_as", JSONObject().apply {
@@ -161,6 +158,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         ttsEngine = AndroidTtsEngine(this)
+        RenderJobCoordinator.setTtsEngineProvider { ttsEngine }
+        RenderJobCoordinator.attachUiListener(renderEventSink)
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -196,10 +195,22 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
     }
 
+    override fun onResume() {
+        super.onResume()
+        RenderJobCoordinator.setTtsEngineProvider { ttsEngine }
+        RenderJobCoordinator.attachUiListener(renderEventSink)
+        RenderJobCoordinator.buildSyncPayload()?.let { sync ->
+            emitJsEvent("render_sync", sync)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        RenderJobCoordinator.detachUiListener(renderEventSink)
         scope.cancel()
-        ttsEngine.shutdown()
+        if (!RenderJobCoordinator.isRendering) {
+            ttsEngine.shutdown()
+        }
     }
 
     private fun emitJsEvent(eventType: String, payload: JSONObject) {
@@ -212,167 +223,6 @@ class MainActivity : AppCompatActivity() {
             webView.evaluateJavascript(js, null)
         }
     }
-
-    private fun uniqueTargetFile(dir: File, baseDisplayName: String): File {
-        val baseStem = baseDisplayName.removeSuffix(".mp4")
-        var candidate = File(dir, baseDisplayName)
-        var counter = 2
-        while (candidate.exists()) {
-            candidate = File(dir, "$baseStem ($counter).mp4")
-            counter++
-        }
-        return candidate
-    }
-
-    private suspend fun saveMp4ToGallery(mp4File: File, baseDisplayName: String): GallerySaveResult =
-        withContext(Dispatchers.IO) {
-            // Keep a persistent app-owned export copy using the clean <Title> YYYY MM DD HH MM.mp4 filename
-            val persistentCopy = runCatching {
-                val oldExports = exportsDir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
-                oldExports.drop(6).forEach { it.delete() }
-                val dest = uniqueTargetFile(exportsDir, baseDisplayName)
-                mp4File.inputStream().use { inp ->
-                    dest.outputStream().use { out ->
-                        inp.copyTo(out)
-                        out.flush()
-                    }
-                }
-                dest
-            }.getOrNull()
-
-            if (persistentCopy != null && persistentCopy.exists()) {
-                latestMp4File = persistentCopy
-                latestMp4DisplayName = persistentCopy.name
-            } else {
-                latestMp4File = mp4File
-                latestMp4DisplayName = baseDisplayName
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val baseStem = baseDisplayName.removeSuffix(".mp4")
-                val secSuffix = SimpleDateFormat("ss", Locale.US).format(Date())
-                val candidates = listOf(
-                    baseDisplayName,
-                    "$baseStem (2).mp4",
-                    "$baseStem (3).mp4",
-                    "$baseStem-$secSuffix.mp4"
-                )
-                var lastError: String? = null
-                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-
-                for (candidateName in candidates) {
-                    var insertedUri: Uri? = null
-                    val attempt = runCatching {
-                        val nowSec = System.currentTimeMillis() / 1000L
-                        val values = ContentValues().apply {
-                            put(MediaStore.Video.Media.DISPLAY_NAME, candidateName)
-                            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ConveyorBelt")
-                            put(MediaStore.Video.Media.IS_PENDING, 1)
-                            put(MediaStore.Video.Media.DATE_ADDED, nowSec)
-                            put(MediaStore.Video.Media.DATE_MODIFIED, nowSec)
-                        }
-                        val uri = contentResolver.insert(collection, values)
-                            ?: contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                            ?: throw IOException("MediaStore.insert returned null for $candidateName")
-                        insertedUri = uri
-
-                        val bytesCopied = contentResolver.openOutputStream(uri)?.use { out ->
-                            mp4File.inputStream().use { inp ->
-                                val n = inp.copyTo(out)
-                                out.flush()
-                                n
-                            }
-                        } ?: throw IOException("MediaStore.openOutputStream returned null for $candidateName")
-
-                        if (bytesCopied <= 0L) {
-                            throw IOException("Zero bytes written to MediaStore for $candidateName")
-                        }
-
-                        val clearPending = ContentValues().apply {
-                            put(MediaStore.Video.Media.IS_PENDING, 0)
-                        }
-                        contentResolver.update(uri, clearPending, null, null)
-                        candidateName
-                    }
-
-                    if (attempt.isSuccess) {
-                        val savedName = attempt.getOrThrow()
-                        latestMp4DisplayName = savedName
-                        return@withContext GallerySaveResult(
-                            savedPath = "Movies/ConveyorBelt/$savedName",
-                            savedToGallery = true,
-                            finalDisplayName = savedName
-                        )
-                    } else {
-                        lastError = attempt.exceptionOrNull()?.message ?: "MediaStore write failed"
-                        insertedUri?.let { staleUri ->
-                            runCatching { contentResolver.delete(staleUri, null, null) }
-                        }
-                    }
-                }
-
-                // Fallback to app-specific external Movies directory (always writable without runtime permissions)
-                val extMovies = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-                    ?.let { File(it, "ConveyorBelt").apply { mkdirs() } }
-                if (extMovies != null) {
-                    val fallbackDest = runCatching {
-                        val dest = uniqueTargetFile(extMovies, baseDisplayName)
-                        mp4File.inputStream().use { inp ->
-                            dest.outputStream().use { out ->
-                                inp.copyTo(out)
-                                out.flush()
-                            }
-                        }
-                        dest
-                    }.getOrNull()
-                    if (fallbackDest != null && fallbackDest.exists()) {
-                        return@withContext GallerySaveResult(
-                            savedPath = fallbackDest.absolutePath,
-                            savedToGallery = false,
-                            finalDisplayName = fallbackDest.name,
-                            error = lastError
-                        )
-                    }
-                }
-
-                return@withContext GallerySaveResult(
-                    savedPath = persistentCopy?.absolutePath ?: mp4File.absolutePath,
-                    savedToGallery = false,
-                    finalDisplayName = baseDisplayName,
-                    error = lastError
-                )
-            } else {
-                val extMovies = getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-                    ?.let { File(it, "ConveyorBelt").apply { mkdirs() } }
-                val dest = if (extMovies != null) {
-                    val target = uniqueTargetFile(extMovies, baseDisplayName)
-                    runCatching {
-                        mp4File.inputStream().use { inp ->
-                            target.outputStream().use { out ->
-                                inp.copyTo(out)
-                                out.flush()
-                            }
-                        }
-                        MediaScannerConnection.scanFile(
-                            this@MainActivity,
-                            arrayOf(target.absolutePath),
-                            arrayOf("video/mp4"),
-                            null
-                        )
-                        target
-                    }.getOrNull()
-                } else {
-                    null
-                }
-                val finalFile = dest ?: persistentCopy ?: mp4File
-                return@withContext GallerySaveResult(
-                    savedPath = finalFile.absolutePath,
-                    savedToGallery = dest != null,
-                    finalDisplayName = finalFile.name
-                )
-            }
-        }
 
     inner class StudioBridge {
 
@@ -480,6 +330,9 @@ class MainActivity : AppCompatActivity() {
                     put("input_mode", if (inputMode == "json") "json" else "api")
                 }
                 emitJsEvent("init", payload)
+                RenderJobCoordinator.buildSyncPayload()?.let { sync ->
+                    emitJsEvent("render_sync", sync)
+                }
             }
         }
 
@@ -701,7 +554,8 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         MediaCodecVideoAssembler.assembleIntroOnlyMp4(workDir, outMp4, style)
                     }
-                    latestMp4File = outMp4
+                    RenderJobCoordinator.latestMp4File = outMp4
+                    RenderJobCoordinator.latestMp4DisplayName = outMp4.name
                     workDir.deleteRecursively()
                     emitJsEvent("intro_preview_ready", JSONObject().apply {
                         put("ok", true)
@@ -732,6 +586,27 @@ class MainActivity : AppCompatActivity() {
             bgmFitMode: String = "smart",
             apiKeyOverride: String = ""
         ) {
+            if (RenderJobCoordinator.isRendering) {
+                emitJsEvent("render_progress", JSONObject().apply {
+                    put("percent", RenderJobCoordinator.latestProgressEvent?.optInt("percent", 5) ?: 5)
+                    put("stage", "Render Already Running")
+                    put("message", "Keeping existing foreground render alive...")
+                })
+                return
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    runOnUiThread {
+                        runCatching { notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    }
+                }
+            }
+
             val trimmedOverride = apiKeyOverride.trim()
             if (trimmedOverride.isNotBlank()) {
                 prefs.edit().putString("gemini_api_key", trimmedOverride).commit()
@@ -753,133 +628,29 @@ class MainActivity : AppCompatActivity() {
                 .putString("saved_voice", voiceId)
                 .apply()
 
-            scope.launch {
-                val jobId = UUID.randomUUID().toString().take(8)
-                val workDir = File(cacheDir, "work_$jobId").apply { mkdirs() }
-                val outMp4 = File(rendersDir, "conveyor_belt_$jobId.mp4")
-
-                fun progress(pct: Int, stage: String, msg: String) {
-                    emitJsEvent("render_progress", JSONObject().apply {
-                        put("percent", pct)
-                        put("stage", stage)
-                        put("message", msg)
-                    })
-                }
-
-                try {
-                    val plan = PresentationPlan.parseJson(planJson)
-                    val slides = plan.slides
-                    val total = slides.size
-
-                    // 1. Synthesize narration strictly with the user-selected voice (no silent fallback
-                    //    to a different voice). Fail fast with the real error and emit Slide 1 audio
-                    //    immediately so the user can verify the active voice within seconds.
-                    val useEdgeTts = voiceId.startsWith("edge:")
-                    val useGeminiTts = voiceId.startsWith("gemini:")
-                    val shortVoice = voiceId.removePrefix("gemini:").removePrefix("edge:")
-                    val ttsStageLabel = when {
-                        useEdgeTts -> "Edge Neural · $shortVoice"
-                        useGeminiTts -> "Gemini Studio AI · $shortVoice"
-                        else -> "Google / Android Neural · $shortVoice"
-                    }
-                    val slideAudioClips = mutableListOf<SynthesizedAudio>()
-
-                    progress(5, ttsStageLabel, "Locking voice: $ttsStageLabel · Synthesizing Slide 1/$total...")
-
-                    for ((idx, slide) in slides.withIndex()) {
-                        val wavFile = File(workDir, "slide_${idx + 1}.wav")
-                        val curPct = 5 + (idx * 34 / total)
-                        val attempt = runCatching {
-                            if (useGeminiTts) {
-                                require(apiKey.isNotBlank()) { "Gemini API Key is not set in Settings." }
-                                AndroidTtsEngine.synthesizeSinglePassWithPauseDetection(
-                                    slide.narrationScript,
-                                    wavFile
-                                ) { combinedText, targetWav ->
-                                    GeminiClient.synthesizeSpeech(apiKey, voiceId, combinedText, targetWav) { waitMsg ->
-                                        progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
-                                    }
-                                }
-                            } else {
-                                AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
-                                    when {
-                                        useEdgeTts -> {
-                                            EdgeTtsClient.synthesizeSpeech(voiceId, segText, segWav)
-                                        }
-                                        else -> {
-                                            ttsEngine.synthesizeSlide(segText, voiceId, segWav)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (attempt.isFailure) {
-                            val errReason = attempt.exceptionOrNull()?.message ?: "TTS synthesis error"
-                            throw RuntimeException("[$ttsStageLabel] failed on Slide ${idx + 1}/$total: $errReason")
-                        }
-                        val clip = attempt.getOrThrow()
-                        slideAudioClips.add(clip)
-                        if (idx == 0) {
-                            val previewFile = File(rendersDir, "slide1_preview.wav")
-                            runCatching { clip.wavFile.copyTo(previewFile, overwrite = true) }
-                            emitJsEvent("slide1_voice_ready", JSONObject().apply {
-                                put("audio_url", "https://appassets.androidplatform.net/renders/slide1_preview.wav")
-                                put("voice_label", ttsStageLabel)
-                                put("duration_sec", clip.durationSec)
-                            })
-                        }
-                        val pct = 5 + ((idx + 1) * 34 / total)
-                        progress(pct, ttsStageLabel, "Voice ready ($ttsStageLabel) Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
-                    }
-
-                    // 2. Hardware MediaCodec H.264 + AAC MP4 assembly using deterministic NativeSlideRenderer
-                    val totalDur = MediaCodecVideoAssembler.assembleMp4(
-                        slides = slides,
-                        deckTitle = plan.deckTitle,
-                        slideTheme = slideTheme,
-                        audioClips = slideAudioClips,
-                        workDir = workDir,
-                        outputMp4 = outMp4,
-                        burnCaptions = burnCaptions,
-                        crossfadeSec = crossfadeSec,
-                        splashStyle = cleanSplash,
-                        bgmFile = selectedBgmFile,
-                        bgmVolume = bgmVolume.toFloat().coerceIn(0f, 1f),
-                        ahaSfxStyle = cleanAha,
-                        bgmFitMode = cleanBgmFit
-                    ) { pct, msg ->
-                        progress(pct, "MediaCodec Mastering", msg)
-                    }
-
-                    val targetDisplayName = buildVideoFileName(plan.deckTitle)
-                    val saveResult = saveMp4ToGallery(outMp4, targetDisplayName)
-                    workDir.deleteRecursively()
-
-                    emitJsEvent("render_complete", JSONObject().apply {
-                        put("ok", true)
-                        put("video_url", "https://appassets.androidplatform.net/renders/${outMp4.name}")
-                        put("duration_sec", totalDur)
-                        put("slide_count", total)
-                        put("saved_path", saveResult.savedPath)
-                        put("filename", saveResult.finalDisplayName)
-                        put("saved_to_gallery", saveResult.savedToGallery)
-                        saveResult.error?.let { put("gallery_error", it) }
-                    })
-                } catch (t: Throwable) {
-                    workDir.deleteRecursively()
-                    emitJsEvent("render_complete", JSONObject().apply {
-                        put("ok", false)
-                        put("error", "${t.javaClass.simpleName}: ${t.message ?: "On-device render failed."}")
-                    })
-                }
-            }
+            RenderJobCoordinator.enqueueAndStartService(
+                this@MainActivity,
+                RenderJobRequest(
+                    planJson = planJson,
+                    voiceId = voiceId,
+                    slideTheme = slideTheme,
+                    burnCaptions = burnCaptions,
+                    crossfadeSec = crossfadeSec,
+                    splashStyle = cleanSplash,
+                    bgmFilePath = selectedBgmFile?.absolutePath,
+                    bgmVolume = bgmVolume,
+                    ahaSfxStyle = cleanAha,
+                    bgmFitMode = cleanBgmFit,
+                    apiKey = apiKey
+                )
+            )
         }
 
         @JavascriptInterface
         fun saveLatestVideoAs() {
-            val file = latestMp4File ?: return
+            val file = RenderJobCoordinator.latestMp4File ?: return
             if (!file.exists()) return
-            val suggested = latestMp4DisplayName.ifBlank { file.name }
+            val suggested = RenderJobCoordinator.latestMp4DisplayName.ifBlank { file.name }
             runOnUiThread {
                 saveVideoLauncher.launch(suggested)
             }
@@ -887,7 +658,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun shareLatestVideo() {
-            val file = latestMp4File ?: return
+            val file = RenderJobCoordinator.latestMp4File ?: return
             if (!file.exists()) return
             runOnUiThread {
                 val uri = FileProvider.getUriForFile(
@@ -898,7 +669,7 @@ class MainActivity : AppCompatActivity() {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "video/mp4"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, latestMp4DisplayName.removeSuffix(".mp4"))
+                    putExtra(Intent.EXTRA_SUBJECT, RenderJobCoordinator.latestMp4DisplayName.removeSuffix(".mp4"))
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(Intent.createChooser(intent, "Share Presentation Video"))

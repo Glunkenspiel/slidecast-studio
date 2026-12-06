@@ -922,6 +922,39 @@
       } else {
         toast(d.error || 'Save MP4 Copy failed.');
       }
+    } else if (ev.type === 'render_sync') {
+      if (d.is_rendering || d.complete) {
+        if ($('tab-3')) $('tab-3').disabled = false;
+        $('prog-wrap').classList.remove('hidden');
+        if ($('render-voice-badge') && d.voice_badge) {
+          $('render-voice-badge').textContent = `Locked Narrator: ${d.voice_badge}`;
+        }
+        if (Array.isArray(d.logs) && d.logs.length) {
+          state.logs = d.logs.slice(-24);
+          $('p-log').textContent = state.logs.join('\n');
+          $('p-log').scrollTop = $('p-log').scrollHeight;
+        }
+        if (d.slide1 && $('slide1-check-bar')) {
+          $('slide1-check-bar').classList.remove('hidden');
+          if ($('slide1-voice-lbl')) {
+            $('slide1-voice-lbl').textContent = `✓ Slide 1 Audio Ready (${d.slide1.voice_label || state.voice})`;
+          }
+          state.slide1PreviewUrl = d.slide1.audio_url || '';
+        }
+        if (d.is_rendering) {
+          $('btn-render').disabled = true;
+          $('btn-render').textContent = 'Rendering On Device...';
+          if (d.progress) {
+            $('p-stage').textContent = d.progress.stage || 'Rendering...';
+            $('p-pct').textContent = `${d.progress.percent || 0}%`;
+            $('p-fill').style.width = `${d.progress.percent || 0}%`;
+          }
+          setStage(3);
+        } else if (d.complete) {
+          window.__onNativeEvent(JSON.stringify({ type: 'render_complete', data: d.complete }));
+          setStage(3);
+        }
+      }
     }
   };
 

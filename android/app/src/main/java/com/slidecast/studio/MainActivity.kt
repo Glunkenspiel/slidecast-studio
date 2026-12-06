@@ -181,28 +181,33 @@ class MainActivity : AppCompatActivity() {
                 val splashStyle = IntroSplashGenerator.normalizeStyle(
                     prefs.getString("splash_style", IntroSplashGenerator.DEFAULT_STYLE)
                 )
+                val defaultMode = if (apiKey.isNotBlank()) "api" else "json"
+                val inputMode = prefs.getString("input_mode", defaultMode) ?: defaultMode
                 val payload = JSONObject().apply {
                     put("voices", voiceData.getJSONArray("voices"))
                     put("recommended_voice", voiceData.getString("recommended"))
                     put("sample_deck", PresentationPlan.SAMPLE_DECK.toJson())
                     put("api_key", apiKey)
-                    put("model", prefs.getString("gemini_model", "gemini-3.5-flash"))
+                    put("model", prefs.getString("gemini_model", "gemini-1.5-pro"))
                     put("has_saved_deck", !savedDeck.isNullOrBlank())
                     put("splash_styles", IntroSplashGenerator.catalogJson())
                     put("splash_style", splashStyle)
+                    put("input_mode", if (inputMode == "json") "json" else "api")
                 }
                 emitJsEvent("init", payload)
             }
         }
 
         @JavascriptInterface
-        fun saveSettings(apiKey: String, model: String, splashStyle: String) {
+        fun saveSettings(apiKey: String, model: String, splashStyle: String, inputMode: String) {
             val trimmedKey = apiKey.trim()
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
+            val cleanMode = if (inputMode.trim().lowercase() == "json") "json" else "api"
             prefs.edit()
                 .putString("gemini_api_key", trimmedKey)
-                .putString("gemini_model", model.trim().ifBlank { "gemini-3.5-flash" })
+                .putString("gemini_model", model.trim().ifBlank { "gemini-1.5-pro" })
                 .putString("splash_style", cleanSplash)
+                .putString("input_mode", cleanMode)
                 .apply()
             scope.launch {
                 val voiceData = ttsEngine.listVoicesJson(trimmedKey.isNotBlank())

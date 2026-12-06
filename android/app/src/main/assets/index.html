@@ -85,8 +85,8 @@
   <main>
     <!-- STAGE 1 -->
     <section class="panel active" id="stage-1">
-      <div class="card">
-        <h2>Option A: Generate with Embedded Gemini</h2>
+      <div class="card" id="card-mode-api">
+        <h2>Generate with Internal Gemini API</h2>
         <p class="sub">Enter your topic and story angle. Uses your Gemini API key directly on device to create Tension-to-Flip Epiphany slides.</p>
         <div class="field">
           <label>Theme / Topic</label>
@@ -100,26 +100,29 @@
           <label><span>Target Duration</span><span class="mono" id="dur-lbl">5 min · ~6 slides</span></label>
           <input type="range" id="in-dur" min="1" max="12" value="5" style="width:100%;accent-color:var(--accent);" />
         </div>
-        <div class="row" style="margin-bottom:10px;">
-          <button class="btn btn-p" id="btn-gen">Generate with Gemini API</button>
-        </div>
         <div class="row">
-          <button class="btn btn-s btn-sm" id="btn-sample">Load Sample Deck</button>
-          <button class="btn btn-g btn-sm hidden" id="btn-resume">Resume Saved</button>
+          <button class="btn btn-p" id="btn-gen">Generate with Gemini API</button>
         </div>
       </div>
 
-      <div class="card">
-        <h2>Option B: Use Standalone Gemini App (No API Key)</h2>
+      <div class="card hidden" id="card-mode-json">
+        <h2>Copy / Paste JSON (Standalone Gemini)</h2>
         <p class="sub">1) Tap <strong>Copy Epiphany Prompt</strong>, 2) paste into the Gemini app, 3) paste Gemini's JSON response below.</p>
         <div class="row" style="margin-bottom:12px;">
           <button class="btn btn-s" id="btn-copy-prompt">Copy Epiphany Prompt</button>
         </div>
         <div class="field">
           <label>Paste JSON from Standalone Gemini</label>
-          <textarea id="in-json" rows="4" placeholder='{"deck_title": "...", "slides": [...]}'></textarea>
+          <textarea id="in-json" rows="5" placeholder='{"deck_title": "...", "slides": [...]}'></textarea>
         </div>
         <button class="btn btn-p" id="btn-import-json">Import Storyboard JSON</button>
+      </div>
+
+      <div class="card">
+        <div class="row">
+          <button class="btn btn-s btn-sm" id="btn-sample">Load Sample Deck</button>
+          <button class="btn btn-g btn-sm hidden" id="btn-resume">Resume Saved</button>
+        </div>
       </div>
     </section>
 
@@ -224,6 +227,13 @@
     <div class="modal">
       <h2>Conveyor Belt Settings</h2>
       <p class="sub">Configure your Splash Screen style and Gemini API Key (unlocks Storyboard Generation + Gemini Studio AI Narrator Voices).</p>
+      <div class="field">
+        <label>Storyboard Input Mode</label>
+        <select id="set-input-mode">
+          <option value="api">Internal Gemini API (Built-in)</option>
+          <option value="json">Copy / Paste JSON (Standalone Gemini)</option>
+        </select>
+      </div>
       <div class="field">
         <label>App &amp; Video Splash Screen</label>
         <div class="row" style="align-items:center;">
@@ -659,6 +669,7 @@
       $('set-model').value = d.model || 'gemini-3.5-flash';
       populateVoices(d.voices, d.recommended_voice);
       syncSplashSelects(d.splash_style || 'edison', false);
+      applyInputMode(d.input_mode || 'api');
       if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
     } else if (ev.type === 'voices_updated') {
       populateVoices(d.voices, d.recommended);
@@ -954,10 +965,22 @@
 
   $('btn-settings').onclick = () => $('modal-settings').classList.remove('hidden');
   $('btn-close-set').onclick = () => $('modal-settings').classList.add('hidden');
+  function applyInputMode(mode) {
+    const m = (mode === 'json') ? 'json' : 'api';
+    state.inputMode = m;
+    if ($('set-input-mode')) $('set-input-mode').value = m;
+    if ($('card-mode-api')) $('card-mode-api').classList.toggle('hidden', m !== 'api');
+    if ($('card-mode-json')) $('card-mode-json').classList.toggle('hidden', m !== 'json');
+  }
+  if ($('set-input-mode')) {
+    $('set-input-mode').onchange = (e) => applyInputMode(e.target.value);
+  }
   $('btn-save-set').onclick = () => {
     const chosenSplash = $('set-splash').value || 'edison';
+    const chosenMode = $('set-input-mode') ? $('set-input-mode').value : 'api';
     syncSplashSelects(chosenSplash, true);
-    AndroidStudio.saveSettings($('set-key').value, $('set-model').value, chosenSplash);
+    applyInputMode(chosenMode);
+    AndroidStudio.saveSettings($('set-key').value, $('set-model').value, chosenSplash, chosenMode);
     $('modal-settings').classList.add('hidden');
     toast('Settings saved.');
   };

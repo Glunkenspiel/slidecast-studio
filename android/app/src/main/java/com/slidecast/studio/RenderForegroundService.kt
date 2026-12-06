@@ -161,6 +161,71 @@ object RenderJobCoordinator {
         val appCtx = service.applicationContext
         val rendersDir = File(appCtx.cacheDir, "renders").apply { mkdirs() }
         val exportsDir = File(appCtx.filesDir, "exports").apply { mkdirs() }
+        val ttsCacheDir = File(appCtx.cacheDir, "tts_cache").apply { mkdirs() }
+
+        fun ttsCacheKey(voiceId: String, script: String): String {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val bytes = md.digest("v2|$voiceId|${script.trim()}".toByteArray(Charsets.UTF_8))
+            return bytes.joinToString("") { "%02x".format(it) }.take(32)
+        }
+
+        fun tryLoadCachedAudio(key: String, targetWav: File): SynthesizedAudio? = runCatching {
+            val wavSrc = File(ttsCacheDir, "$key.wav")
+            val metaSrc = File(ttsCacheDir, "$key.meta")
+            if (!wavSrc.exists() || !metaSrc.exists() || wavSrc.length() < 1200L) return null
+            val meta = JSONObject(metaSrc.readText(Charsets.UTF_8))
+            val wavBytes = wavSrc.readBytes()
+            targetWav.parentFile?.mkdirs()
+            targetWav.writeBytes(wavBytes)
+            val parsed = AndroidTtsEngine.parseWavBytes(wavBytes)
+            val cuesArr = meta.optJSONArray("cues") ?: JSONArray()
+            val cues = (0 until cuesArr.length()).mapNotNull { i ->
+                val o = cuesArr.optJSONObject(i) ?: return@mapNotNull null
+                CaptionCue(o.optDouble("s"), o.optDouble("e"), o.optString("t"))
+            }
+            val brkArr = meta.optJSONArray("breaks") ?: JSONArray()
+            val breaks = (0 until brkArr.length()).mapNotNull { i ->
+                val a = brkArr.optJSONArray(i) ?: return@mapNotNull null
+                a.optDouble(0) to a.optDouble(1)
+            }
+            wavSrc.setLastModified(System.currentTimeMillis())
+            SynthesizedAudio(
+                wavFile = targetWav,
+                sampleRate = parsed.sampleRate,
+                channels = parsed.channels,
+                pcmBytes = parsed.pcmBytes,
+                durationSec = parsed.durationSec,
+                cues = cues,
+                breakOffsetsSec = breaks
+            )
+        }.getOrNull()
+
+        fun saveCachedAudio(key: String, clip: SynthesizedAudio) {
+            runCatching {
+                val wavDest = File(ttsCacheDir, "$key.wav")
+                val metaDest = File(ttsCacheDir, "$key.meta")
+                clip.wavFile.copyTo(wavDest, overwrite = true)
+                val meta = JSONObject().apply {
+                    put("cues", JSONArray().apply {
+                        for (c in clip.cues) {
+                            put(JSONObject().put("s", c.startSec).put("e", c.endSec).put("t", c.text))
+                        }
+                    })
+                    put("breaks", JSONArray().apply {
+                        for ((b0, b1) in clip.breakOffsetsSec) {
+                            put(JSONArray().put(b0).put(b1))
+                        }
+                    })
+                }
+                metaDest.writeText(meta.toString(), Charsets.UTF_8)
+                val oldWavs = ttsCacheDir.listFiles { f -> f.extension == "wav" }
+                    ?.sortedByDescending { it.lastModified() } ?: emptyList()
+                oldWavs.drop(60).forEach { f ->
+                    File(ttsCacheDir, "${f.nameWithoutExtension}.meta").delete()
+                    f.delete()
+                }
+            }
+        }
 
         return serviceScope.launch {
             val jobId = UUID.randomUUID().toString().take(8)
@@ -198,35 +263,43 @@ object RenderJobCoordinator {
                 for ((idx, slide) in slides.withIndex()) {
                     val wavFile = File(workDir, "slide_${idx + 1}.wav")
                     val curPct = 5 + (idx * 34 / total)
-                    val attempt = runCatching {
-                        if (useGeminiTts) {
-                            require(request.apiKey.isNotBlank()) { "Gemini API Key is not set in Settings." }
-                            AndroidTtsEngine.synthesizeSinglePassWithPauseDetection(
-                                slide.narrationScript,
-                                wavFile
-                            ) { combinedText, targetWav ->
-                                GeminiClient.synthesizeSpeech(request.apiKey, request.voiceId, combinedText, targetWav) { waitMsg ->
-                                    progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                    val cacheKey = ttsCacheKey(request.voiceId, slide.narrationScript)
+                    val cachedClip = tryLoadCachedAudio(cacheKey, wavFile)
+                    val clip = if (cachedClip != null) {
+                        cachedClip
+                    } else {
+                        val attempt = runCatching {
+                            if (useGeminiTts) {
+                                require(request.apiKey.isNotBlank()) { "Gemini API Key is not set in Settings." }
+                                AndroidTtsEngine.synthesizeSinglePassWithPauseDetection(
+                                    slide.narrationScript,
+                                    wavFile
+                                ) { combinedText, targetWav ->
+                                    GeminiClient.synthesizeSpeech(request.apiKey, request.voiceId, combinedText, targetWav) { waitMsg ->
+                                        progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
+                                    }
                                 }
-                            }
-                        } else {
-                            AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
-                                if (useEdgeTts) {
-                                    EdgeTtsClient.synthesizeSpeech(request.voiceId, segText, segWav)
-                                } else {
-                                    val engine = activeTtsProvider?.invoke()
-                                        ?: serviceTtsEngine
-                                        ?: AndroidTtsEngine(appCtx).also { serviceTtsEngine = it }
-                                    engine.synthesizeSlide(segText, request.voiceId, segWav)
+                            } else {
+                                AndroidTtsEngine.synthesizeWithBreakBeats(slide.narrationScript, wavFile) { segText, segWav ->
+                                    if (useEdgeTts) {
+                                        EdgeTtsClient.synthesizeSpeech(request.voiceId, segText, segWav)
+                                    } else {
+                                        val engine = activeTtsProvider?.invoke()
+                                            ?: serviceTtsEngine
+                                            ?: AndroidTtsEngine(appCtx).also { serviceTtsEngine = it }
+                                        engine.synthesizeSlide(segText, request.voiceId, segWav)
+                                    }
                                 }
                             }
                         }
+                        if (attempt.isFailure) {
+                            val errReason = attempt.exceptionOrNull()?.message ?: "TTS synthesis error"
+                            throw RuntimeException("[$ttsStageLabel] failed on Slide ${idx + 1}/$total: $errReason")
+                        }
+                        attempt.getOrThrow().also { synthesized ->
+                            saveCachedAudio(cacheKey, synthesized)
+                        }
                     }
-                    if (attempt.isFailure) {
-                        val errReason = attempt.exceptionOrNull()?.message ?: "TTS synthesis error"
-                        throw RuntimeException("[$ttsStageLabel] failed on Slide ${idx + 1}/$total: $errReason")
-                    }
-                    val clip = attempt.getOrThrow()
                     slideAudioClips.add(clip)
                     if (idx == 0) {
                         val previewFile = File(rendersDir, "slide1_preview.wav")
@@ -238,7 +311,8 @@ object RenderJobCoordinator {
                         })
                     }
                     val pct = 5 + ((idx + 1) * 34 / total)
-                    progress(pct, ttsStageLabel, "Voice ready ($ttsStageLabel) Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
+                    val cacheTag = if (cachedClip != null) " [cached]" else ""
+                    progress(pct, ttsStageLabel, "Voice ready ($ttsStageLabel)$cacheTag Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                 }
 
                 val bgmFile = request.bgmFilePath?.let { File(it) }?.takeIf { it.exists() }

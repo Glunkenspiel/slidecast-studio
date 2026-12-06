@@ -2,17 +2,34 @@ package com.slidecast.studio
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.TimeUnit
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 object GeminiClient {
+
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val ttsHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+    @Volatile private var lastWorkingTtsModel: String? = null
 
     private const val SYSTEM_INSTRUCTION = """You are the core engine of Conveyor Belt, an expert translation mechanism that transforms raw technical concepts into structured, psychological epiphanies for non-technical audiences. 
 
@@ -307,13 +324,15 @@ Keep slide_number = ${slide.slideNumber}.
 
         val cleanText = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "Thank you for watching." }
         val cleanVoice = voiceName.removePrefix("gemini:").ifBlank { "Kore" }
-        // Order: 2.5-flash -> 2.5-pro (separate RPD bucket, warm studio voice) -> 3.8-flash -> 3.8-flash-lite
-        val ttsModels = listOf(
+        val defaultModels = listOf(
             "gemini-2.5-flash-preview-tts",
             "gemini-2.5-pro-preview-tts",
             "gemini-3.8-flash-tts",
             "gemini-3.8-flash-lite-tts"
         )
+        val ttsModels = lastWorkingTtsModel?.let { preferred ->
+            listOf(preferred) + defaultModels.filter { it != preferred }
+        } ?: defaultModels
 
         // Crisp TTS transcript framing prevents HTTP 400 "Model tried to generate text"
         // and finishReason="OTHER" while avoiding speaking prompt instructions aloud.
@@ -331,10 +350,10 @@ Keep slide_number = ${slide.slideNumber}.
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$trimmedKey"
             var templateIdx = 0
 
-            for (attempt in 1..4) {
+            for (attempt in 1..6) {
                 paceForTier1Rpm(model, onStatus)
                 val promptText = promptTemplates[minOf(templateIdx, promptTemplates.lastIndex)]
-                val body = JSONObject().apply {
+                val bodyJson = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
                         put("role", "user")
                         put("parts", JSONArray().put(JSONObject().put("text", promptText)))
@@ -350,26 +369,19 @@ Keep slide_number = ${slide.slideNumber}.
                             })
                         })
                     })
-                }
+                }.toString()
 
                 try {
-                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 25_000
-                        readTimeout = 120_000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        setRequestProperty("x-goog-api-key", trimmedKey)
+                    val req = Request.Builder()
+                        .url(endpoint)
+                        .header("Content-Type", "application/json; charset=utf-8")
+                        .header("x-goog-api-key", trimmedKey)
+                        .post(bodyJson.toRequestBody(JSON_MEDIA))
+                        .build()
+
+                    val (code, responseText) = ttsHttpClient.newCall(req).execute().use { resp ->
+                        resp.code to (resp.body?.string() ?: "")
                     }
-                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
-                    val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val responseText = if (stream != null) {
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-                    } else {
-                        ""
-                    }
-                    conn.disconnect()
 
                     if (code !in 200..299) {
                         val errMsg = runCatching {
@@ -409,14 +421,14 @@ Keep slide_number = ${slide.slideNumber}.
                                 }
                                 throw lastError!!
                             }
-                            if (attempt < 4) {
+                            if (attempt < 5) {
                                 val hintedMsgSec = Regex("retry in ([0-9.]+)s", RegexOption.IGNORE_CASE)
                                     .find(errMsg)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                                 val hintedJsonSec = Regex("\"retryDelay\"\\s*:\\s*\"([0-9.]+)s\"", RegexOption.IGNORE_CASE)
                                     .find(responseText)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                                 val bestHint = listOfNotNull(hintedMsgSec, hintedJsonSec).maxOrNull()?.toLong()
                                 val waitSec = (bestHint?.plus(2L) ?: (20L * attempt)).coerceIn(6L, 65L)
-                                onStatus?.invoke("$model rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/4)...")
+                                onStatus?.invoke("$model rate limit (HTTP 429) — waiting ${waitSec}s (attempt $attempt/5)...")
                                 kotlinx.coroutines.delay(waitSec * 1_000L)
                                 continue
                             }
@@ -426,7 +438,7 @@ Keep slide_number = ${slide.slideNumber}.
                                 continue@modelLoop
                             }
                         }
-                        if (code >= 500 && attempt < 4) {
+                        if (code >= 500 && attempt < 5) {
                             val waitSec = (3L * attempt).coerceAtMost(10L)
                             onStatus?.invoke("$model busy (HTTP $code) — retrying in ${waitSec}s...")
                             kotlinx.coroutines.delay(waitSec * 1_000L)
@@ -465,7 +477,7 @@ Keep slide_number = ${slide.slideNumber}.
                             onStatus?.invoke("$model returned ${finishReason.ifBlank { "text/empty" }} — retrying format...")
                             continue
                         }
-                        if (attempt < 3) {
+                        if (attempt < 4) {
                             onStatus?.invoke("$model transient empty response (${finishReason.ifBlank { "OTHER" }}) — retrying...")
                             kotlinx.coroutines.delay(1_500L)
                             continue
@@ -479,14 +491,25 @@ Keep slide_number = ${slide.slideNumber}.
                     mimeType = foundInline.optString("mimeType", "audio/L16;rate=24000")
                     val b64 = foundInline.getString("data")
                     rawAudioBytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                    lastWorkingTtsModel = model
                     break@modelLoop
                 } catch (e: IllegalArgumentException) {
                     throw e
+                } catch (e: IOException) {
+                    lastError = e
+                    ttsHttpClient.connectionPool.evictAll()
+                    if (attempt < 6) {
+                        val waitSec = (attempt * 2.5).roundToInt().toLong().coerceIn(3L, 12L)
+                        onStatus?.invoke("Network/DNS retry ($attempt/6) after ${e.javaClass.simpleName} in ${waitSec}s...")
+                        kotlinx.coroutines.delay(waitSec * 1_000L)
+                        continue
+                    }
+                    throw RuntimeException("Network unavailable after 6 retries: ${e.message ?: e.javaClass.simpleName}", e)
                 } catch (e: Exception) {
                     lastError = e
-                    if (attempt < 4) {
+                    if (attempt < 5) {
                         val waitSec = (2L * attempt).coerceAtMost(8L)
-                        onStatus?.invoke("$model retry ($attempt/4) after ${e.message?.take(60)} in ${waitSec}s...")
+                        onStatus?.invoke("$model retry ($attempt/5) after ${e.message?.take(60)} in ${waitSec}s...")
                         kotlinx.coroutines.delay(waitSec * 1_000L)
                     }
                 }

@@ -123,7 +123,7 @@ object MediaCodecVideoAssembler {
         val style = IntroSplashGenerator.normalizeStyle(splashStyle)
         val cleanAhaSfx = IntroSplashGenerator.normalizeAhaSfxStyle(ahaSfxStyle)
         val includeIntro = style != IntroSplashGenerator.STYLE_NONE
-        val fade = crossfadeSec.coerceIn(0.0, 0.55)
+        val fade = crossfadeSec.coerceIn(0.0, 0.75)
 
         // 1. Resample jingle + all slide narration clips to universal 44100 Hz Stereo PCM on disk
         onProgress(42, "Resampling ${slides.size} slide audio tracks to 44.1kHz stereo...")
@@ -298,16 +298,22 @@ object MediaCodecVideoAssembler {
                     while (pos < validBytes) {
                         var addL = 0
                         var addR = 0
+                        var minOff = Int.MAX_VALUE
                         for (sf in startFrames) {
                             val off = frameIdx - sf
                             if (off in 0 until sfxFrames) {
                                 addL += sfxBuf.getShort(off * 4).toInt()
                                 addR += sfxBuf.getShort(off * 4 + 2).toInt()
+                                if (off < minOff) minOff = off
                             }
                         }
                         if (addL != 0 || addR != 0) {
-                            val l = (bb.getShort(pos).toInt() + addL).coerceIn(-32768, 32767)
-                            val r = (bb.getShort(pos + 2).toInt() + addR).coerceIn(-32768, 32767)
+                            // Lightly duck underlying tail during chime attack so Epiphany SFX stands out cleanly
+                            val duck = if (minOff < (0.45 * TARGET_SAMPLE_RATE)) 0.76 else 1.0
+                            val sumL = bb.getShort(pos).toDouble() * duck + addL.toDouble()
+                            val sumR = bb.getShort(pos + 2).toDouble() * duck + addR.toDouble()
+                            val l = (kotlin.math.tanh(sumL / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
+                            val r = (kotlin.math.tanh(sumR / 32768.0) * 32000.0).roundToInt().coerceIn(-32768, 32767)
                             bb.putShort(pos, l.toShort())
                             bb.putShort(pos + 2, r.toShort())
                         }
@@ -822,7 +828,16 @@ object MediaCodecVideoAssembler {
 
                     if (needsRedraw) {
                         canvas.drawColor(Color.BLACK)
+                        val pTrans = fadeAlpha / 255f
+                        val pEase = 0.5f - 0.5f * kotlin.math.cos(kotlin.math.PI.toFloat() * pTrans)
                         if (entryAlpha > 0) {
+                            canvas.save()
+                            if (fadeAlpha > 0 && slideIdx + 1 < slides.size) {
+                                // Smooth documentary exit glide & subtle zoom-out
+                                val outScale = 1.0f + 0.032f * pEase
+                                canvas.translate(-68f * pEase, 0f)
+                                canvas.scale(outScale, outScale, WIDTH * 0.5f, HEIGHT * 0.5f)
+                            }
                             NativeSlideRenderer.drawSlide(
                                 canvas = canvas,
                                 slide = slides[slideIdx].copy(slideNumber = slideIdx + 1),
@@ -831,14 +846,39 @@ object MediaCodecVideoAssembler {
                                 slideTheme = slideTheme,
                                 beatState = beatState
                             )
+                            canvas.restore()
+                            if (fadeAlpha > 0 && slideIdx + 1 < slides.size) {
+                                canvas.drawColor(Color.argb((pEase * 170f).roundToInt().coerceIn(0, 255), 8, 10, 14))
+                            }
                             if (entryAlpha < 255) {
                                 // Smooth dark veil fade-in right after opening splash
                                 canvas.drawColor(Color.argb(255 - entryAlpha, 0, 0, 0))
                             }
                         }
                         if (fadeAlpha > 0 && slideIdx + 1 < slides.size) {
-                            crossfadePaint.alpha = fadeAlpha
+                            // Incoming slide glides cleanly from right with subtle settle zoom
+                            crossfadePaint.alpha = (pEase * 255f).roundToInt().coerceIn(0, 255)
+                            canvas.save()
+                            val inScale = 1.048f - 0.048f * pEase
+                            canvas.translate(68f * (1f - pEase), 0f)
+                            canvas.scale(inScale, inScale, WIDTH * 0.5f, HEIGHT * 0.5f)
                             canvas.drawBitmap(getIncomingLeadBitmap(slideIdx + 1), 0f, 0f, crossfadePaint)
+                            canvas.restore()
+
+                            // Warm documentary film light-leak sweep peaking mid-transition
+                            val sweepAlpha = (kotlin.math.sin(kotlin.math.PI.toFloat() * pTrans) * 58f).roundToInt().coerceIn(0, 90)
+                            if (sweepAlpha > 2) {
+                                val sweepX = -260f + pTrans * (WIDTH + 520f)
+                                val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    shader = android.graphics.LinearGradient(
+                                        sweepX - 240f, 0f, sweepX + 240f, HEIGHT.toFloat(),
+                                        intArrayOf(Color.TRANSPARENT, Color.argb(sweepAlpha, 245, 185, 86), Color.TRANSPARENT),
+                                        floatArrayOf(0f, 0.5f, 1f),
+                                        android.graphics.Shader.TileMode.CLAMP
+                                    )
+                                }
+                                canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), sweepPaint)
+                            }
                         }
                         if (!activeCaption.isNullOrBlank()) {
                             drawCaptionBar(canvas, activeCaption, captionTextPaint, captionBgPaint)

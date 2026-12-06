@@ -125,10 +125,15 @@ async def _run_render_pipeline_check() -> None:
         intro_mp4 = await ensure_intro_splash_mp4(work / "intro")
         assert intro_mp4.exists() and intro_mp4.stat().st_size > 20_000
 
+        import array, wave
         from app.bgm_slicer import analyze_bgm_file, analyze_bgm_pcm, plan_bgm_slices
         from app.intro_splash import synthesize_aha_sfx_wav
-        aha_wav = synthesize_aha_sfx_wav(work / "test_aha.wav", "bulb_ding")
-        assert aha_wav is not None and aha_wav.exists() and aha_wav.stat().st_size > 10_000
+        for aha_style in ("chime", "bulb_ding", "warm_ding"):
+            aha_wav = synthesize_aha_sfx_wav(work / f"test_aha_{aha_style}.wav", aha_style)
+            assert aha_wav is not None and aha_wav.exists() and aha_wav.stat().st_size > 10_000
+            with wave.open(str(aha_wav), "rb") as wf:
+                samps = array.array("h", wf.readframes(wf.getnframes()))
+                assert max(abs(x) for x in samps) > 18_000, f"Aha SFX {aha_style} too quiet!"
         assert synthesize_aha_sfx_wav(work / "test_aha_off.wav", "off") is None
 
         # Create a 20s MP3 with varying energy (quiet intro -> steady verse -> loud chorus peak -> soft outro)

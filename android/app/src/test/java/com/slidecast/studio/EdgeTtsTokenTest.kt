@@ -79,9 +79,17 @@ class EdgeTtsTokenTest {
 
     @Test
     fun ahaSfxSynthesisGeneratesAudioOrSilenceForOff() {
-        assert(IntroSplashGenerator.synthesizeAhaSfxStereo44k("chime").isNotEmpty())
-        assert(IntroSplashGenerator.synthesizeAhaSfxStereo44k("bulb_ding").isNotEmpty())
-        assert(IntroSplashGenerator.synthesizeAhaSfxStereo44k("warm_ding").isNotEmpty())
+        for (style in listOf("chime", "bulb_ding", "warm_ding")) {
+            val pcm = IntroSplashGenerator.synthesizeAhaSfxStereo44k(style)
+            assert(pcm.isNotEmpty())
+            val bb = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            var peak = 0
+            for (i in 0 until (pcm.size / 2)) {
+                val amp = kotlin.math.abs(bb.getShort(i * 2).toInt())
+                if (amp > peak) peak = amp
+            }
+            assert(peak > 18_000) { "Expected normalized loud peak for $style, got $peak" }
+        }
         assertEquals(0, IntroSplashGenerator.synthesizeAhaSfxStereo44k("off").size)
         assertEquals("off", IntroSplashGenerator.normalizeAhaSfxStyle("none"))
     }

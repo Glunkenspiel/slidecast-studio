@@ -64,7 +64,7 @@ async def assemble_video(
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     num_slides = len(slide_pngs)
-    fade = min(crossfade_seconds, 0.55) if num_slides > 1 else 0.0
+    fade = min(crossfade_seconds, 0.75) if num_slides > 1 else 0.0
     fade = max(0.0, fade)
     has_intro = bool(intro_mp4 and intro_mp4.exists())
     clean_aha = normalize_aha_sfx_style(aha_sfx)
@@ -195,16 +195,18 @@ async def assemble_video(
         clip_dur = step_dur if (c_idx == 0 or xf_dur <= 0.0) else (step_dur + xf_dur)
         frames = max(2, int(round(clip_dur * 30.0)))
         zoom_in = (s_idx % 2 == 0)
-        prog = f"(({s_t0:.4f}+on/30.0)/{max(0.5, s_tot):.4f})"
-        z_expr = f"1.0+0.042*{prog}" if zoom_in else f"1.042-0.042*{prog}"
-        pan_dir = -14 if zoom_in else 14
-        x_expr = f"iw/2-(iw/zoom/2)+{pan_dir}*({prog}-0.5)"
-        y_expr = f"ih/2-(ih/zoom/2)+6*({prog}-0.5)"
+        lin_prog = f"min(1,(({s_t0:.4f}+on/30.0)/{max(0.5, s_tot):.4f}))"
+        ease_prog = f"(0.5-0.5*cos(PI*{lin_prog}))"
+        z_expr = f"1.0+0.11*{ease_prog}" if zoom_in else f"1.11-0.11*{ease_prog}"
+        pan_x_dir = -64 if zoom_in else 64
+        pan_y_dir = 24 if zoom_in else -24
+        x_expr = f"iw/2-(iw/zoom/2)+{pan_x_dir}*({ease_prog}-0.5)"
+        y_expr = f"ih/2-(ih/zoom/2)+{pan_y_dir}*({ease_prog}-0.5)"
 
         video_inputs.extend(["-i", str(png_path.resolve())])
         entry_filter = f",fade=t=in:st=0:d={entry_fade:.4f}" if (c_idx == 0 and entry_fade > 0.0) else ""
         video_filters.append(
-            f"[{c_idx}:v]scale=2112:1188:flags=lanczos,"
+            f"[{c_idx}:v]scale=2240:1260:flags=lanczos,"
             f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s=1920x1080:fps=30,"
             f"setsar=1,format=yuv420p{entry_filter}[v{c_idx}]"
         )
@@ -217,11 +219,13 @@ async def assemble_video(
         for c_idx in range(1, len(visual_clips)):
             step_dur = visual_clips[c_idx][1]
             xf_dur = visual_clips[c_idx][2]
+            is_outer_slide_cut = visual_clips[c_idx][3] != visual_clips[c_idx - 1][3]
+            xf_type = "smoothleft" if is_outer_slide_cut else "fade"
             nxt = f"xf{c_idx}"
             if xf_dur > 0.01:
                 offset = max(0.0, accumulated - xf_dur)
                 video_filters.append(
-                    f"[{prev}][v{c_idx}]xfade=transition=fade:duration={xf_dur:.4f}:offset={offset:.4f}[{nxt}]"
+                    f"[{prev}][v{c_idx}]xfade=transition={xf_type}:duration={xf_dur:.4f}:offset={offset:.4f}[{nxt}]"
                 )
             else:
                 video_filters.append(f"[{prev}][v{c_idx}]concat=n=2:v=1:a=0[{nxt}]")

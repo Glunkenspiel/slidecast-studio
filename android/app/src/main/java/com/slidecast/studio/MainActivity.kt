@@ -407,11 +407,37 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             scope.launch(Dispatchers.IO) {
+                val pcm = IntroSplashGenerator.synthesizeAhaSfxStereo44k(clean, 44100)
                 val outWav = File(rendersDir, "aha_preview_$clean.wav")
-                IntroSplashGenerator.writeAhaSfxWav(clean, outWav)
+                AndroidTtsEngine.writeWavFile(outWav, pcm, 44100, 2)
+                runCatching {
+                    val track = android.media.AudioTrack.Builder()
+                        .setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            android.media.AudioFormat.Builder()
+                                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(44100)
+                                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(maxOf(4096, pcm.size))
+                        .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                        .build()
+                    track.write(pcm, 0, pcm.size)
+                    track.play()
+                    kotlinx.coroutines.delay((pcm.size / (44100.0 * 4.0) * 1000.0).toLong() + 180L)
+                    track.stop()
+                    track.release()
+                }
                 emitJsEvent("aha_preview_ready", JSONObject().apply {
                     put("ok", true)
                     put("style", clean)
+                    put("native_played", true)
                     put("audio_url", "https://appassets.androidplatform.net/renders/${outWav.name}")
                 })
             }

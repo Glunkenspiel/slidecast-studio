@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -15,6 +16,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -156,28 +158,40 @@ object NativeSlideRenderer {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-        // 1. Base background + slowly breathing studio radial aura
+        // 1. Base background + slowly breathing multi-plane studio radial aura
         canvas.drawColor(p.bg)
 
         val tAmb = beatState.ambientTimeSec
-        val driftX = sin(tAmb * 0.42f) * 52f
-        val driftY = cos(tAmb * 0.31f) * 34f
-        val ambientBoost = 1f + 0.35f * beatState.settleGlow
+        val uEase = if (beatState.isAnimatedFrame) {
+            0.5f - 0.5f * cos(PI.toFloat() * beatState.slideProgress.coerceIn(0f, 1f))
+        } else 0f
+        val camPanX = if (beatState.isAnimatedFrame) ((if (beatState.kenBurnsZoomIn) -64f else 64f) * (uEase - 0.5f)) else 0f
+        val camPanY = if (beatState.isAnimatedFrame) ((if (beatState.kenBurnsZoomIn) 24f else -24f) * (uEase - 0.5f)) else 0f
+        val kbScale = if (beatState.isAnimatedFrame) {
+            if (beatState.kenBurnsZoomIn) (1.0f + 0.115f * uEase) else (1.115f - 0.115f * uEase)
+        } else 1.0f
+
+        val driftX = sin(tAmb * 0.48f) * 85f + camPanX * 0.45f
+        val driftY = cos(tAmb * 0.37f) * 52f + camPanY * 0.45f
+        val ambientBoost = 1f + 0.45f * beatState.settleGlow
         fill.shader = RadialGradient(
-            1690f + driftX, 86f + driftY, 860f,
-            withAlpha(p.accentSoft, ambientBoost), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            1650f + driftX, 110f + driftY, 960f,
+            withAlpha(p.accentSoft, minOf(1.6f, ambientBoost)), Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
 
         fill.shader = RadialGradient(
-            230f - driftX * 0.7f, 994f - driftY * 0.7f, 700f,
+            260f - driftX * 0.7f, 970f - driftY * 0.7f, 820f,
             p.accentAltSoft, Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
         fill.shader = null
 
         if (beatState.isAnimatedFrame) {
-            drawAmbientMotes(canvas, p, fill, tAmb)
+            drawParallaxBackdropGrid(canvas, p, fill, stroke, camPanX * 0.42f, camPanY * 0.42f, tAmb)
+            drawAnamorphicLightSweep(canvas, p, fill, tAmb, beatState.flipProgress)
+            drawAmbientMotes(canvas, p, fill, tAmb, camPanX * 0.65f, camPanY * 0.65f)
+            drawEpiphanyHaloBurst(canvas, slide, p, fill, stroke, beatState)
         }
 
         val labels = slide.screenVisualElements
@@ -186,14 +200,10 @@ object NativeSlideRenderer {
             .take(3)
             .ifEmpty { listOf("Old Habit", "Hidden Friction", "New Leverage") }
 
-        // 2 & 3. Subtle crisp vector Ken Burns cinema lens (alternating push-in / pull-out per slide)
+        // 2 & 3. True Ken Burns Documentary Camera Motion (11.5% push-in / pull-out + smooth pan)
         canvas.save()
         if (beatState.isAnimatedFrame) {
-            val u = 0.5f - 0.5f * cos(PI.toFloat() * beatState.slideProgress.coerceIn(0f, 1f))
-            val kbScale = if (beatState.kenBurnsZoomIn) (1.0f + 0.042f * u) else (1.042f - 0.042f * u)
-            val panX = (if (beatState.kenBurnsZoomIn) -14f else 14f) * (u - 0.5f)
-            val panY = 6f * (u - 0.5f)
-            canvas.translate(panX, panY)
+            canvas.translate(camPanX, camPanY)
             canvas.scale(kbScale, kbScale, WIDTH * 0.5f, HEIGHT * 0.48f)
         }
 
@@ -211,23 +221,143 @@ object NativeSlideRenderer {
         }
         canvas.restore()
 
-        // 4. Crisp HUD Footer stays locked in frame while canvas lens drifts gently underneath
+        // 4. Documentary timeline filament + crisp HUD Footer stay anchored in frame
+        if (beatState.isAnimatedFrame) {
+            val threadBg = RectF(108f, 1004f, 1812f, 1008f)
+            fill.color = withAlpha(p.border, 0.75f)
+            canvas.drawRoundRect(threadBg, 2f, 2f, fill)
+            val fillW = (1704f * beatState.slideProgress.coerceIn(0f, 1f)).coerceAtLeast(8f)
+            fill.color = withAlpha(p.accent, 0.85f)
+            canvas.drawRoundRect(RectF(108f, 1004f, 108f + fillW, 1008f), 2f, 2f, fill)
+            fill.color = withAlpha(p.text, 0.90f)
+            canvas.drawCircle(108f + fillW, 1006f, 4.5f, fill)
+        }
         drawFooter(canvas, slide.slideNumber, totalSlides, deckTitle, p, fill)
     }
 
-    private fun drawAmbientMotes(canvas: Canvas, p: Palette, fill: Paint, tAmb: Float) {
-        val seeds = floatArrayOf(0.08f, 0.17f, 0.26f, 0.34f, 0.45f, 0.53f, 0.62f, 0.71f, 0.80f, 0.89f)
+    private fun drawParallaxBackdropGrid(
+        canvas: Canvas,
+        p: Palette,
+        fill: Paint,
+        stroke: Paint,
+        px: Float,
+        py: Float,
+        tAmb: Float
+    ) {
+        val spacing = 120f
+        val offX = ((px % spacing) + spacing) % spacing
+        val offY = ((py % spacing) + spacing) % spacing
+        stroke.strokeWidth = 1f
+        stroke.color = withAlpha(p.border, 0.35f)
+        var x = offX
+        while (x < WIDTH) {
+            canvas.drawLine(x, 0f, x, HEIGHT.toFloat(), stroke)
+            x += spacing
+        }
+        var y = offY
+        while (y < HEIGHT) {
+            canvas.drawLine(0f, y, WIDTH.toFloat(), y, stroke)
+            y += spacing
+        }
+        // Subtle glowing intersection intersections
+        val pulse = 0.55f + 0.45f * sin(tAmb * 1.1f)
+        fill.color = withAlpha(p.accent, 0.14f * pulse)
+        var gx = offX
+        while (gx < WIDTH) {
+            var gy = offY
+            while (gy < HEIGHT) {
+                canvas.drawCircle(gx, gy, 2.2f, fill)
+                gy += spacing * 2f
+            }
+            gx += spacing * 2f
+        }
+    }
+
+    private fun drawAnamorphicLightSweep(
+        canvas: Canvas,
+        p: Palette,
+        fill: Paint,
+        tAmb: Float,
+        flipProgress: Float
+    ) {
+        val cycle = ((tAmb * 0.085f) % 1.0f)
+        val cx = -420f + cycle * (WIDTH + 840f)
+        val beamBoost = if (flipProgress > 0.02f && flipProgress < 0.95f) {
+            sin(PI.toFloat() * flipProgress) * 0.14f
+        } else 0f
+        val alphaPeak = 0.09f + beamBoost
+        fill.shader = LinearGradient(
+            cx - 260f, 0f, cx + 260f, HEIGHT.toFloat(),
+            intArrayOf(Color.TRANSPARENT, withAlpha(p.accent, alphaPeak), withAlpha(p.text, alphaPeak * 0.45f), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.45f, 0.58f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
+        fill.shader = null
+    }
+
+    private fun drawEpiphanyHaloBurst(
+        canvas: Canvas,
+        slide: EpiphanySlide,
+        p: Palette,
+        fill: Paint,
+        stroke: Paint,
+        beat: SlideBeatState
+    ) {
+        val fp = beat.flipProgress.coerceIn(0f, 1f)
+        if (fp <= 0.01f) return
+        val fx = when (slide.layoutType) {
+            "before-after-flip", "value-inversion" -> 1410f
+            else -> 960f
+        }
+        val fy = if (slide.layoutType == "title") 460f else 570f
+
+        val sustain = SlideBeatState.easeOutCubic(fp) * 0.22f
+        val burst = sin(PI.toFloat() * fp)
+        fill.shader = RadialGradient(
+            fx, fy, 420f + 160f * burst,
+            withAlpha(p.accent, sustain + burst * 0.24f),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(fx, fy, 420f + 160f * burst, fill)
+        fill.shader = null
+
+        if (fp < 0.96f && burst > 0.03f) {
+            val ringR = 80f + fp * 440f
+            stroke.strokeWidth = 4f * (1f - fp * 0.65f)
+            stroke.color = withAlpha(p.accent, burst * 0.55f)
+            canvas.drawCircle(fx, fy, ringR, stroke)
+        }
+    }
+
+    private fun drawAmbientMotes(
+        canvas: Canvas,
+        p: Palette,
+        fill: Paint,
+        tAmb: Float,
+        px: Float,
+        py: Float
+    ) {
+        val seeds = floatArrayOf(
+            0.05f, 0.11f, 0.16f, 0.22f, 0.28f, 0.33f, 0.39f, 0.44f, 0.49f, 0.55f, 0.60f,
+            0.65f, 0.70f, 0.75f, 0.80f, 0.85f, 0.90f, 0.95f, 0.14f, 0.52f, 0.78f, 0.36f
+        )
         for ((i, s) in seeds.withIndex()) {
-            val speed = 0.022f + (i % 4) * 0.006f
-            val yNorm = ((1.0f - (s * 0.8f + tAmb * speed)) % 1.0f + 1.0f) % 1.0f
-            val xNorm = (s + 0.04f * sin(tAmb * 0.35f + i * 1.3f))
-            val cx = xNorm * WIDTH
-            val cy = yNorm * HEIGHT
-            val r = 2.5f + (i % 3) * 1.4f
-            val pulse = 0.45f + 0.55f * sin(tAmb * 1.4f + i * 0.9f)
-            val baseCol = if (i % 2 == 0) p.accent else p.text
-            fill.color = withAlpha(baseCol, 0.08f + 0.09f * pulse)
-            canvas.drawCircle(cx, cy, r, fill)
+            val speed = 0.028f + (i % 5) * 0.008f
+            val yNorm = ((1.0f - (s * 0.85f + tAmb * speed)) % 1.0f + 1.0f) % 1.0f
+            val xNorm = s + 0.045f * sin(tAmb * 0.42f + i * 1.15f)
+            val depth = 0.45f + (i % 3) * 0.3f
+            val cx = xNorm * WIDTH + px * depth
+            val cy = yNorm * HEIGHT + py * depth
+            val r = 6f + (i % 4) * 5.2f
+            val pulse = 0.45f + 0.55f * sin(tAmb * 1.55f + i * 0.85f)
+            val baseCol = if (i % 3 == 0) p.text else p.accent
+            // Soft luminous cinema bokeh outer halo + crisp specular center dot
+            fill.color = withAlpha(baseCol, 0.10f + 0.12f * pulse)
+            canvas.drawCircle(cx, cy, r * 2.1f, fill)
+            fill.color = withAlpha(baseCol, 0.22f + 0.20f * pulse)
+            canvas.drawCircle(cx, cy, r * 0.48f, fill)
         }
     }
 

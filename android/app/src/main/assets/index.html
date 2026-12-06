@@ -207,8 +207,8 @@
         </div>
 
         <div class="field">
-          <label><span>Crossfade</span><span class="mono" id="xf-lbl">0.45s</span></label>
-          <input type="range" id="in-xf" min="0" max="0.5" step="0.05" value="0.45" style="width:100%;accent-color:var(--accent);" />
+          <label><span>Documentary Transition</span><span class="mono" id="xf-lbl">0.55s</span></label>
+          <input type="range" id="in-xf" min="0" max="0.75" step="0.05" value="0.55" style="width:100%;accent-color:var(--accent);" />
         </div>
         <div class="field">
           <label style="justify-content:flex-start;gap:8px;align-items:center;">
@@ -746,10 +746,12 @@
         $('btn-preview-aha').disabled = (state.ahaSfx === 'off');
         $('btn-preview-aha').textContent = 'Preview';
       }
-      if (d.ok && d.audio_url) {
-        const aud = $('aud-player');
-        aud.src = `${d.audio_url}?t=${Date.now()}`;
-        aud.play().catch(() => {});
+      if (d.ok) {
+        if (!d.native_played && d.audio_url) {
+          const aud = $('aud-player');
+          aud.src = `${d.audio_url}?t=${Date.now()}`;
+          aud.play().catch(() => {});
+        }
       } else {
         toast(d.error || 'Aha sound preview skipped.');
       }

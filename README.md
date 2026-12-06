@@ -68,17 +68,26 @@ Open `http://127.0.0.1:8000` in your browser.
 | `GET` | `/api/render/{job_id}/events` | SSE stream of live render progress and logs |
 | `GET` | `/api/videos/{job_id}.mp4` | Streams (or downloads with `?download=1`) the rendered MP4 |
 
+## Selectable Opening Splash Screens & Bumpers
+
+Choose any of the 5 built-in splash styles (or skip straight to Slide 1) from **Settings** or **Stage 3**:
+- **`edison`** — *Vintage Edison Bulb & Mechanical Belt* (`3.6s`): Antique ST64 squirrel-cage filament bulb stutters to warm 2200K life and rolls down a geared steel-slat conveyor belt.
+- **`arctic_fox`** — *Arctic Fox Looking Up at Logo* (`3.6s`): Moonlit polar ridge where a snowy white Arctic Fox perks its ears and tilts its gaze up toward the glowing Conveyor Belt emblem under Northern Lights.
+- **`minimalist`** — *Minimalist Precision Track* (`2.8s`): Hairline architectural rule, gliding amber capsule, and clean geometric typography.
+- **`falling_bulb`** — *Parody Gag: Falling & Cracking Bulb* (`3.6s`): Floating incandescent bulb glides off the belt edge, whistles down, and cracks on the floor.
+- **`none`** — *None*: Skips launch splash and starts rendered MP4s directly on Slide 1.
+
 ## Android APK (100% On-Device)
 
-The `android/` folder contains a standalone Kotlin Android app (`com.slidecast.studio`) that renders 1920×1080 MP4 presentation videos **completely on-device** with zero server required:
+The `android/` folder contains a standalone Kotlin Android app (`com.slidecast.studio`, label **Conveyor Belt**) that renders 1920×1080 MP4 presentation videos **completely on-device** with zero server required:
 
 - **Two Storyboard Input Modes**:
   1. **Embedded Gemini API**: Save your `GEMINI_API_KEY` in Settings and generate `EpiphanySlide` decks directly inside the app.
   2. **Standalone Gemini App (Zero API Key)**: Tap **Copy Epiphany Prompt**, paste it into the standalone Gemini app/web, and paste the JSON response back into **Import Storyboard JSON**.
 - **On-Device Mastering Pipeline**:
-  - **Voiceover**: Native Android `TextToSpeech.synthesizeToFile()` (free, offline device neural voices)
-  - **1080p Slides**: Offscreen Android `WebView` capturing all 6 Epiphany HTML/CSS layouts at 1920×1080
-  - **Video Mastering**: Hardware-accelerated `MediaCodec` (H.264 + AAC) + `EGL14` exact-PTS timestamps + `MediaMuxer`, with smooth crossfades and burned-in captions, saved directly to `Movies/SlideCastStudio/` with native Android Share.
+  - **Voiceover**: Gemini Studio AI TTS (`gemini-2.5-flash-preview-tts`: `Kore`, `Charon`, `Fenrir`, `Aoede`, `Puck`, `Orus`) + Google Speech Services (`com.google.android.tts`) HD WaveNet neural voices + offline device neural fallback.
+  - **1080p Slides**: Deterministic native Android `Canvas` renderer (`NativeSlideRenderer.kt`) across all 6 Epiphany layouts and 4 visual themes.
+  - **Video Mastering**: Hardware-accelerated `MediaCodec` (H.264 + AAC) + `EGL14` (`texSubImage2D`) + `MediaMuxer`, with selectable splash bumpers, smooth crossfades, and burned-in captions, saved directly to `Movies/ConveyorBelt/` with native Android Share.
 
 ### Build the APK
 
@@ -88,5 +97,4 @@ gradle assembleDebug --no-daemon
 # Output: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Or download the latest pre-built `SlideCastStudio-APK` artifact from the repository's **GitHub Actions** tab.
 

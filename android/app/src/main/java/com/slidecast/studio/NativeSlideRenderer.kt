@@ -14,10 +14,36 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import kotlin.math.roundToInt
+
+/**
+ * Animated narrative state synchronized to presenter speech, anticipation <break> pauses,
+ * and end-of-slide reflective lulls so visuals lead and reinforce without overwhelming the listener.
+ */
+data class SlideBeatState(
+    val setupAlpha: Float = 1f,
+    val tensionFocus: Float = 1f,
+    val flipProgress: Float = 1f,
+    val detail1Alpha: Float = 1f,
+    val detail2Alpha: Float = 1f,
+    val detail3Alpha: Float = 1f,
+    val oldDimFactor: Float = 0.54f,
+    val settleGlow: Float = 0f
+) {
+    companion object {
+        val FULL = SlideBeatState()
+
+        fun easeOutCubic(t: Float): Float {
+            val u = t.coerceIn(0f, 1f)
+            val inv = 1f - u
+            return 1f - inv * inv * inv
+        }
+    }
+}
 
 /**
  * Deterministic 100% native Android Canvas 1920x1080 renderer for all 6 EpiphanySlide layouts.
- * Eliminates detached-WebView tile-freezing and display-DPI scaling bugs on Android 15 / One UI.
+ * Designed for low cognitive load (scannable copy, high-contrast focal hierarchy, progressive beats).
  */
 object NativeSlideRenderer {
 
@@ -102,11 +128,12 @@ object NativeSlideRenderer {
         slideIndexOneBased: Int,
         totalSlides: Int,
         deckTitle: String,
-        slideTheme: String
+        slideTheme: String,
+        beatState: SlideBeatState = SlideBeatState.FULL
     ): Bitmap {
         val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        drawSlide(canvas, slide.copy(slideNumber = slideIndexOneBased), totalSlides, deckTitle, slideTheme)
+        drawSlide(canvas, slide.copy(slideNumber = slideIndexOneBased), totalSlides, deckTitle, slideTheme, beatState)
         return bmp
     }
 
@@ -115,18 +142,20 @@ object NativeSlideRenderer {
         slide: EpiphanySlide,
         totalSlides: Int,
         deckTitle: String,
-        slideTheme: String
+        slideTheme: String,
+        beatState: SlideBeatState = SlideBeatState.FULL
     ) {
         val p = PALETTES[slideTheme] ?: PALETTES.getValue("obsidian")
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-        // 1. Base background + ambient corner glows
+        // 1. Base background + soft ambient glow (brightens gently during end-lull reflection)
         canvas.drawColor(p.bg)
 
+        val ambientBoost = 1f + 0.35f * beatState.settleGlow
         fill.shader = RadialGradient(
-            1690f, 86f, 820f,
-            p.accentSoft, Color.TRANSPARENT, Shader.TileMode.CLAMP
+            1690f, 86f, 840f,
+            withAlpha(p.accentSoft, ambientBoost), Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
 
@@ -138,59 +167,85 @@ object NativeSlideRenderer {
         fill.shader = null
 
         val labels = slide.screenVisualElements
-            .map { it.trim() }
+            .map { conciseCopy(it, 6) }
             .filter { it.isNotEmpty() }
             .take(3)
             .ifEmpty { listOf("Old Habit", "Hidden Friction", "New Leverage") }
 
         // 2. Header (for non-title slides)
         if (slide.layoutType != "title") {
-            drawHeader(canvas, slide, p, fill)
+            drawHeader(canvas, slide, p, fill, beatState)
         }
 
-        // 3. Layout body
+        // 3. Dynamic beat-synced layout body
         when (slide.layoutType) {
-            "title" -> drawTitleLayout(canvas, slide, labels, p, fill, stroke)
-            "before-after-flip" -> drawBeforeAfterFlip(canvas, slide, labels, p, fill, stroke)
-            "threshold-radar" -> drawThresholdRadar(canvas, slide, labels, p, fill, stroke)
-            "conductor-network" -> drawConductorNetwork(canvas, slide, labels, p, fill, stroke)
-            "value-inversion" -> drawValueInversion(canvas, slide, labels, p, fill, stroke)
-            else -> drawActionRoadmap(canvas, slide, labels, p, fill, stroke)
+            "title" -> drawTitleLayout(canvas, slide, labels, p, fill, stroke, beatState)
+            "before-after-flip" -> drawBeforeAfterFlip(canvas, slide, labels, p, fill, stroke, beatState)
+            "threshold-radar" -> drawThresholdRadar(canvas, slide, labels, p, fill, stroke, beatState)
+            "conductor-network" -> drawConductorNetwork(canvas, slide, labels, p, fill, stroke, beatState)
+            "value-inversion" -> drawValueInversion(canvas, slide, labels, p, fill, stroke, beatState)
+            else -> drawActionRoadmap(canvas, slide, labels, p, fill, stroke, beatState)
         }
 
-        // 4. Footer with deck title + progress indicator (sits cleanly at bottom edges)
+        // 4. Footer with deck title + progress indicator
         drawFooter(canvas, slide.slideNumber, totalSlides, deckTitle, p, fill)
     }
 
-    private fun drawHeader(canvas: Canvas, slide: EpiphanySlide, p: Palette, fill: Paint) {
+    private fun withAlpha(color: Int, factor: Float): Int {
+        val f = factor.coerceIn(0f, 1f)
+        val a = (Color.alpha(color) * f).roundToInt().coerceIn(0, 255)
+        return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    /** Trim verbose card paragraphs to ultra-scannable 12-16 word statements to cut reading load. */
+    private fun conciseCopy(raw: String, maxWords: Int = 15): String {
+        val clean = raw.replace(Regex("\\s+"), " ").trim()
+        if (clean.isEmpty()) return ""
+        val words = clean.split(" ")
+        if (words.size <= maxWords) return clean
+        val sliced = words.take(maxWords).joinToString(" ").trimEnd(',', ';', ':')
+        return if (sliced.endsWith(".") || sliced.endsWith("!") || sliced.endsWith("?")) {
+            sliced
+        } else {
+            "$sliced…"
+        }
+    }
+
+    private fun drawHeader(
+        canvas: Canvas,
+        slide: EpiphanySlide,
+        p: Palette,
+        fill: Paint,
+        beat: SlideBeatState
+    ) {
+        val a = beat.setupAlpha
         val tagText = slide.layoutType.replace('-', ' ').uppercase()
         val tagPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = sansBold
             textSize = 17f
             letterSpacing = 0.13f
-            color = p.accent
+            color = withAlpha(p.accent, a)
         }
         val tagW = tagPaint.measureText(tagText) + 32f
         val tagRect = RectF(108f, 68f, 108f + tagW, 106f)
-        fill.color = p.accentSoft
+        fill.color = withAlpha(p.accentSoft, a)
         canvas.drawRoundRect(tagRect, 8f, 8f, fill)
         canvas.drawText(tagText, 124f, 93f, tagPaint)
 
         val crumbPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = sansMedium
             textSize = 22f
-            color = p.muted
+            color = withAlpha(p.muted, a)
         }
         val crumb = TextUtils.ellipsize(slide.title, crumbPaint, 1200f, TextUtils.TruncateAt.END).toString()
         canvas.drawText(crumb, 108f + tagW + 20f, 94f, crumbPaint)
 
-        // Headline (auto-fit 68f -> 54f to fit <= 2 lines cleanly)
-        val headline = slide.screenHeadline.ifBlank { slide.title }
+        val headline = conciseCopy(slide.screenHeadline.ifBlank { slide.title }, 10)
         var headSize = 68f
-        var layout = buildTextLayout(headline, sansBold, headSize, p.text, 1704, maxLines = 2, lineMult = 1.06f)
+        var layout = buildTextLayout(headline, sansBold, headSize, withAlpha(p.text, a), 1704, maxLines = 2, lineMult = 1.06f)
         if (layout.lineCount > 2 || headline.length > 48) {
             headSize = 56f
-            layout = buildTextLayout(headline, sansBold, headSize, p.text, 1704, maxLines = 2, lineMult = 1.06f)
+            layout = buildTextLayout(headline, sansBold, headSize, withAlpha(p.text, a), 1704, maxLines = 2, lineMult = 1.06f)
         }
         canvas.save()
         canvas.translate(108f, 122f)
@@ -204,65 +259,73 @@ object NativeSlideRenderer {
         labels: List<String>,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        beat: SlideBeatState
     ) {
-        // Eyebrow
         val eyePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = sansBold
             textSize = 22f
             letterSpacing = 0.18f
-            color = p.accent
+            color = withAlpha(p.accent, beat.setupAlpha)
         }
         canvas.drawText(slide.title.uppercase(), 108f, 200f, eyePaint)
 
-        // Hero headline
-        val heroText = slide.screenHeadline.ifBlank { slide.title }
+        val heroText = conciseCopy(slide.screenHeadline.ifBlank { slide.title }, 10)
         val heroSize = if (heroText.length > 46) 78f else 92f
-        val heroLayout = buildTextLayout(heroText, sansBold, heroSize, p.text, 1620, maxLines = 3, lineMult = 1.05f)
+        val heroLayout = buildTextLayout(heroText, sansBold, heroSize, withAlpha(p.text, beat.setupAlpha), 1620, maxLines = 3, lineMult = 1.05f)
         val heroY = 234f
         canvas.save()
         canvas.translate(108f, heroY)
         heroLayout.draw(canvas)
         canvas.restore()
 
-        // Subtitle (visualReframe)
+        // Subtitle glides up gently as tension/flip opens
+        val subAlpha = SlideBeatState.easeOutCubic(maxOf(beat.tensionFocus * 0.45f, beat.flipProgress))
         val subY = heroY + heroLayout.height + 34f
-        val subLayout = buildTextLayout(
-            slide.visualReframe,
-            sansRegular,
-            36f,
-            p.muted,
-            1420,
-            maxLines = 3,
-            lineMult = 1.35f
-        )
-        canvas.save()
-        canvas.translate(108f, subY)
-        subLayout.draw(canvas)
-        canvas.restore()
-
-        // Chips row
-        val chipY = minOf(800f, subY + subLayout.height + 54f)
-        val chipTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 26f
-            color = p.text
+        if (subAlpha > 0.02f) {
+            val subShift = (1f - subAlpha) * 20f
+            val subLayout = buildTextLayout(
+                conciseCopy(slide.visualReframe, 18),
+                sansRegular,
+                36f,
+                withAlpha(p.muted, subAlpha),
+                1420,
+                maxLines = 3,
+                lineMult = 1.35f
+            )
+            canvas.save()
+            canvas.translate(108f, subY + subShift)
+            subLayout.draw(canvas)
+            canvas.restore()
         }
+
+        // 3 Chips stagger in cleanly
+        val chipAlphas = listOf(beat.detail1Alpha, beat.detail2Alpha, beat.detail3Alpha)
+        val chipY = minOf(800f, subY + 150f)
         var cx = 108f
-        for (lbl in labels) {
+        for ((idx, lbl) in labels.withIndex()) {
+            val ca = SlideBeatState.easeOutCubic(chipAlphas.getOrElse(idx) { 1f })
+            val chipTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = sansBold
+                textSize = 26f
+                color = withAlpha(p.text, ca)
+            }
             val tw = chipTextPaint.measureText(lbl)
             val cw = tw + 82f
             if (cx + cw > 1812f) break
-            val rect = RectF(cx, chipY, cx + cw, chipY + 72f)
-            fill.color = p.surface
-            canvas.drawRoundRect(rect, 16f, 16f, fill)
-            stroke.color = p.border
-            stroke.strokeWidth = 2f
-            canvas.drawRoundRect(rect, 16f, 16f, stroke)
+            if (ca > 0.02f) {
+                val dy = (1f - ca) * 18f
+                val rect = RectF(cx, chipY + dy, cx + cw, chipY + 72f + dy)
+                fill.color = withAlpha(p.surface, ca)
+                canvas.drawRoundRect(rect, 16f, 16f, fill)
+                stroke.color = withAlpha(p.border, ca)
+                stroke.strokeWidth = 2f
+                canvas.drawRoundRect(rect, 16f, 16f, stroke)
 
-            fill.color = p.accent
-            canvas.drawCircle(cx + 32f, chipY + 36f, 7f, fill)
-            canvas.drawText(lbl, cx + 52f, chipY + 45f, chipTextPaint)
+                fill.color = withAlpha(p.accent, ca)
+                canvas.drawCircle(cx + 32f, chipY + 36f + dy, 7f, fill)
+                canvas.drawText(lbl, cx + 52f, chipY + 45f + dy, chipTextPaint)
+            }
             cx += cw + 22f
         }
     }
@@ -273,119 +336,141 @@ object NativeSlideRenderer {
         labels: List<String>,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        beat: SlideBeatState
     ) {
         val top = 276f
         val bottom = 892f
         val leftRect = RectF(108f, top, 876f, bottom)
         val rightRect = RectF(1016f, top, 1812f, bottom)
 
-        // Left Card: OLD MENTAL MODEL
-        drawCard(canvas, leftRect, p.surface, p.border, 2f, 24f, fill, stroke)
-        drawKicker(canvas, "OLD MENTAL MODEL", 152f, top + 54f, p.tension)
+        // Left Card gently dims after the flip so attention shifts cleanly to the new model
+        val oldAlpha = (beat.setupAlpha * beat.oldDimFactor).coerceIn(0f, 1f)
+        drawCard(canvas, leftRect, withAlpha(p.surface, oldAlpha), withAlpha(p.border, oldAlpha), 2f, 24f, fill, stroke)
+        drawKicker(canvas, "OLD MENTAL MODEL", 152f, top + 54f, withAlpha(p.tension, oldAlpha))
 
         val anchorLayout = buildTextLayout(
-            slide.familiarAnchor,
+            conciseCopy(slide.familiarAnchor, 16),
             sansRegular,
-            30f,
-            p.muted,
+            31f,
+            withAlpha(p.muted, oldAlpha),
             680,
-            maxLines = 5,
-            lineMult = 1.34f
+            maxLines = 4,
+            lineMult = 1.36f
         )
         canvas.save()
-        canvas.translate(152f, top + 82f)
+        canvas.translate(152f, top + 86f)
         anchorLayout.draw(canvas)
         canvas.restore()
 
-        // Tension Callout at bottom of left card
-        val tensionLayout = buildTextLayout(
-            slide.cognitiveTension,
-            sansMedium,
-            25f,
-            p.text,
-            628,
-            maxLines = 4,
-            lineMult = 1.34f
-        )
-        val calloutH = maxOf(154f, tensionLayout.height + 76f)
-        val calloutTop = bottom - 40f - calloutH
-        val calloutRect = RectF(152f, calloutTop, 832f, bottom - 40f)
-        fill.color = p.tensionSoft
-        canvas.drawRoundRect(calloutRect, 14f, 14f, fill)
-        fill.color = p.tension
-        canvas.drawRoundRect(RectF(152f, calloutTop, 159f, bottom - 40f), 4f, 4f, fill)
-        drawKicker(canvas, "THE HIDDEN TRAP", 178f, calloutTop + 34f, p.tension, size = 15f)
-        canvas.save()
-        canvas.translate(178f, calloutTop + 50f)
-        tensionLayout.draw(canvas)
-        canvas.restore()
+        // Tension Callout rises into focus right before the <break> flip!
+        val tFocus = SlideBeatState.easeOutCubic(beat.tensionFocus) * beat.oldDimFactor
+        if (tFocus > 0.02f) {
+            val tensionLayout = buildTextLayout(
+                conciseCopy(slide.cognitiveTension, 16),
+                sansMedium,
+                26f,
+                withAlpha(p.text, tFocus),
+                628,
+                maxLines = 4,
+                lineMult = 1.35f
+            )
+            val calloutH = maxOf(154f, tensionLayout.height + 76f)
+            val calloutTop = bottom - 40f - calloutH
+            val calloutRect = RectF(152f, calloutTop, 832f, bottom - 40f)
+            fill.color = withAlpha(p.tensionSoft, tFocus)
+            canvas.drawRoundRect(calloutRect, 14f, 14f, fill)
+            fill.color = withAlpha(p.tension, tFocus)
+            canvas.drawRoundRect(RectF(152f, calloutTop, 159f, bottom - 40f), 4f, 4f, fill)
+            drawKicker(canvas, "THE HIDDEN TRAP", 178f, calloutTop + 34f, withAlpha(p.tension, tFocus), size = 15f)
+            canvas.save()
+            canvas.translate(178f, calloutTop + 52f)
+            tensionLayout.draw(canvas)
+            canvas.restore()
+        }
 
-        // Center Flip Badge
+        // Center Flip Badge builds tension -> rotates/lights up on THE FLIP
         val midX = 946f
         val midY = (top + bottom) / 2f - 10f
-        fill.color = p.accent
-        canvas.drawCircle(midX, midY, 38f, fill)
+        val flipEase = SlideBeatState.easeOutCubic(beat.flipProgress)
+        val badgeAlpha = maxOf(0.28f, flipEase)
+        canvas.save()
+        canvas.translate(midX, midY)
+        canvas.rotate((1f - flipEase) * -45f)
+        val badgeR = 32f + 6f * flipEase
+        fill.color = withAlpha(p.accent, badgeAlpha)
+        canvas.drawCircle(0f, 0f, badgeR, fill)
         stroke.color = p.bg
         stroke.strokeWidth = 4f
         stroke.strokeCap = Paint.Cap.ROUND
-        // Upper right-pointing arrow & lower left-pointing arrow
-        canvas.drawLine(midX - 16f, midY - 8f, midX + 16f, midY - 8f, stroke)
-        canvas.drawLine(midX + 8f, midY - 16f, midX + 16f, midY - 8f, stroke)
-        canvas.drawLine(midX + 8f, midY, midX + 16f, midY - 8f, stroke)
-        canvas.drawLine(midX + 16f, midY + 8f, midX - 16f, midY + 8f, stroke)
-        canvas.drawLine(midX - 8f, midY, midX - 16f, midY + 8f, stroke)
-        canvas.drawLine(midX - 8f, midY + 16f, midX - 16f, midY + 8f, stroke)
+        canvas.drawLine(-16f, -8f, 16f, -8f, stroke)
+        canvas.drawLine(8f, -16f, 16f, -8f, stroke)
+        canvas.drawLine(8f, 0f, 16f, -8f, stroke)
+        canvas.drawLine(16f, 8f, -16f, 8f, stroke)
+        canvas.drawLine(-8f, 0f, -16f, 8f, stroke)
+        canvas.drawLine(-8f, 16f, -16f, 8f, stroke)
+        canvas.restore()
 
         val flipLbl = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = sansBold
             textSize = 15f
             letterSpacing = 0.14f
-            color = p.accent
+            color = withAlpha(p.accent, badgeAlpha)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("THE FLIP", midX, midY + 66f, flipLbl)
+        canvas.drawText(if (flipEase > 0.25f) "THE FLIP" else "WAIT…", midX, midY + 66f, flipLbl)
 
-        // Right Card: NEW MENTAL MODEL
-        drawCard(canvas, rightRect, p.surfaceAlt, p.accent, 2.5f, 24f, fill, stroke)
-        drawKicker(canvas, "NEW MENTAL MODEL", 1060f, top + 54f, p.accent)
+        // Right Card: Anticipation outline before Flip, then crisp New Mental Model reveal
+        if (flipEase < 0.04f) {
+            drawAnticipationCard(canvas, rightRect, "THE REFRAME", "Listening to friction before the flip…", p, fill, stroke, beat.tensionFocus)
+        } else {
+            val dy = (1f - flipEase) * 26f
+            val rShift = RectF(rightRect.left, rightRect.top + dy, rightRect.right, rightRect.bottom + dy)
+            val glowBorder = if (beat.settleGlow > 0.05f) withAlpha(p.accent, flipEase) else withAlpha(p.accent, flipEase * 0.92f)
+            drawCard(canvas, rShift, withAlpha(p.surfaceAlt, flipEase), glowBorder, 2.5f + beat.settleGlow, 24f, fill, stroke)
+            drawKicker(canvas, "NEW MENTAL MODEL", 1060f, top + 54f + dy, withAlpha(p.accent, flipEase))
 
-        val reframeLayout = buildTextLayout(
-            slide.visualReframe,
-            sansBold,
-            33f,
-            p.text,
-            708,
-            maxLines = 4,
-            lineMult = 1.28f
-        )
-        canvas.save()
-        canvas.translate(1060f, top + 82f)
-        reframeLayout.draw(canvas)
-        canvas.restore()
+            val reframeLayout = buildTextLayout(
+                conciseCopy(slide.visualReframe, 16),
+                sansBold,
+                34f,
+                withAlpha(p.text, flipEase),
+                708,
+                maxLines = 4,
+                lineMult = 1.28f
+            )
+            canvas.save()
+            canvas.translate(1060f, top + 86f + dy)
+            reframeLayout.draw(canvas)
+            canvas.restore()
 
-        // 3 Pills at bottom of right card
-        val pillH = 70f
-        val pillGap = 16f
-        val totalPillsH = labels.size * pillH + maxOf(0, labels.size - 1) * pillGap
-        var py = bottom - 40f - totalPillsH
-        val checkPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 26f
-            color = p.accent
-        }
-        val pillTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 25f
-            color = p.text
-        }
-        for (lbl in labels) {
-            val pr = RectF(1060f, py, 1768f, py + pillH)
-            drawCard(canvas, pr, p.surface, p.border, 1.5f, 14f, fill, stroke)
-            canvas.drawText("✓", 1086f, py + 45f, checkPaint)
-            val clipped = TextUtils.ellipsize(lbl, pillTextPaint, 625f, TextUtils.TruncateAt.END).toString()
-            canvas.drawText(clipped, 1124f, py + 45f, pillTextPaint)
-            py += pillH + pillGap
+            val pillH = 70f
+            val pillGap = 16f
+            val totalPillsH = labels.size * pillH + maxOf(0, labels.size - 1) * pillGap
+            var py = bottom - 40f - totalPillsH + dy
+            val detailAlphas = listOf(beat.detail1Alpha, beat.detail2Alpha, beat.detail3Alpha)
+            for ((idx, lbl) in labels.withIndex()) {
+                val pa = SlideBeatState.easeOutCubic(detailAlphas.getOrElse(idx) { 1f }) * flipEase
+                if (pa > 0.02f) {
+                    val pShift = (1f - pa) * 14f
+                    val pr = RectF(1060f, py + pShift, 1768f, py + pillH + pShift)
+                    drawCard(canvas, pr, withAlpha(p.surface, pa), withAlpha(p.border, pa), 1.5f, 14f, fill, stroke)
+                    val checkPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = sansBold
+                        textSize = 26f
+                        color = withAlpha(p.accent, pa)
+                    }
+                    val pillTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = sansBold
+                        textSize = 25f
+                        color = withAlpha(p.text, pa)
+                    }
+                    canvas.drawText("✓", 1086f, py + 45f + pShift, checkPaint)
+                    val clipped = TextUtils.ellipsize(lbl, pillTextPaint, 625f, TextUtils.TruncateAt.END).toString()
+                    canvas.drawText(clipped, 1124f, py + 45f + pShift, pillTextPaint)
+                }
+                py += pillH + pillGap
+            }
         }
     }
 
@@ -395,7 +480,8 @@ object NativeSlideRenderer {
         labels: List<String>,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        beat: SlideBeatState
     ) {
         val top = 276f
         val bottom = 892f
@@ -404,89 +490,115 @@ object NativeSlideRenderer {
 
         val cx = 418f
         val cy = 536f
-        // Outer dashed ring
-        stroke.color = p.border
+        val tEase = SlideBeatState.easeOutCubic(beat.tensionFocus)
+        val fEase = SlideBeatState.easeOutCubic(beat.flipProgress)
+
+        // Outer baseline ring
+        stroke.color = withAlpha(p.border, beat.setupAlpha)
         stroke.strokeWidth = 2.5f
         stroke.pathEffect = DashPathEffect(floatArrayOf(10f, 10f), 0f)
         canvas.drawCircle(cx, cy, 184f, stroke)
         stroke.pathEffect = null
 
-        // Middle tension ring
-        fill.color = p.tensionSoft
-        canvas.drawCircle(cx, cy, 126f, fill)
-        stroke.color = p.tension
-        stroke.strokeWidth = 2.5f
-        canvas.drawCircle(cx, cy, 126f, stroke)
-
-        // Inner accent core
-        fill.color = p.accentSoft
-        canvas.drawCircle(cx, cy, 64f, fill)
-        stroke.color = p.accent
-        stroke.strokeWidth = 3f
-        canvas.drawCircle(cx, cy, 64f, stroke)
-
         // Crosshairs
-        stroke.color = p.border
+        stroke.color = withAlpha(p.border, beat.setupAlpha)
         stroke.strokeWidth = 1.5f
         canvas.drawLine(cx - 190f, cy, cx + 190f, cy, stroke)
         canvas.drawLine(cx, cy - 190f, cx, cy + 190f, stroke)
 
-        // Plotted nodes
-        fill.color = p.muted
-        canvas.drawCircle(cx + 142f, cy - 78f, 10f, fill)
-        fill.color = p.tension
-        canvas.drawCircle(cx + 90f, cy + 68f, 11f, fill)
-        fill.color = p.accent
-        canvas.drawCircle(cx, cy, 12f, fill)
-
-        // Legend items along bottom of radar card
-        val legColors = listOf(p.muted, p.tension, p.accent)
-        val legPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 19f
-            color = p.text
+        // Middle tension ring appears as friction builds
+        if (tEase > 0.02f) {
+            fill.color = withAlpha(p.tensionSoft, tEase)
+            canvas.drawCircle(cx, cy, 126f * (0.85f + 0.15f * tEase), fill)
+            stroke.color = withAlpha(p.tension, tEase)
+            stroke.strokeWidth = 2.5f
+            canvas.drawCircle(cx, cy, 126f * (0.85f + 0.15f * tEase), stroke)
         }
+
+        // Inner core lights up on THE FLIP
+        if (fEase > 0.02f) {
+            fill.color = withAlpha(p.accentSoft, fEase)
+            canvas.drawCircle(cx, cy, 64f * (0.7f + 0.3f * fEase), fill)
+            stroke.color = withAlpha(p.accent, fEase)
+            stroke.strokeWidth = 3f + beat.settleGlow
+            canvas.drawCircle(cx, cy, 64f * (0.7f + 0.3f * fEase), stroke)
+        }
+
+        // Progressive plotted markers
+        fill.color = withAlpha(p.muted, beat.setupAlpha)
+        canvas.drawCircle(cx + 142f, cy - 78f, 10f, fill)
+        if (tEase > 0.02f) {
+            fill.color = withAlpha(p.tension, tEase)
+            canvas.drawCircle(cx + 90f, cy + 68f, 11f, fill)
+        }
+        if (fEase > 0.02f) {
+            fill.color = withAlpha(p.accent, fEase)
+            canvas.drawCircle(cx, cy, 12f + 2f * beat.settleGlow, fill)
+        }
+
+        // Legend items stagger progressively
+        val legColors = listOf(p.muted, p.tension, p.accent)
+        val legAlphas = listOf(beat.setupAlpha, tEase, fEase)
         var ly = 768f
         for (i in 0 until minOf(3, labels.size)) {
-            fill.color = legColors[i]
-            canvas.drawCircle(156f, ly - 6f, 6.5f, fill)
-            val txt = TextUtils.ellipsize(labels[i], legPaint, 510f, TextUtils.TruncateAt.END).toString()
-            canvas.drawText(txt, 174f, ly, legPaint)
+            val la = legAlphas[i]
+            if (la > 0.02f) {
+                val legPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = sansBold
+                    textSize = 19f
+                    color = withAlpha(p.text, la)
+                }
+                fill.color = withAlpha(legColors[i], la)
+                canvas.drawCircle(156f, ly - 6f, 6.5f, fill)
+                val txt = TextUtils.ellipsize(labels[i], legPaint, 510f, TextUtils.TruncateAt.END).toString()
+                canvas.drawText(txt, 174f, ly, legPaint)
+            }
             ly += 34f
         }
 
-        // Right 3 Insight Blocks
+        // Right 3 Insight Blocks progressive reveal + spotlighting
         val blocks = listOf(
-            Triple("FAMILIAR BASELINE", slide.familiarAnchor, 0),
-            Triple("WHERE IT BREAKS", slide.cognitiveTension, 1),
-            Triple("THE REFRAME", slide.visualReframe, 2)
+            Triple("FAMILIAR BASELINE", conciseCopy(slide.familiarAnchor, 15), 0),
+            Triple("WHERE IT BREAKS", conciseCopy(slide.cognitiveTension, 15), 1),
+            Triple("THE REFRAME", conciseCopy(slide.visualReframe, 15), 2)
         )
         val gap = 20f
         val cardH = (bottom - top - gap * 2f) / 3f
         var by = top
         for ((tag, body, mode) in blocks) {
             val r = RectF(772f, by, 1812f, by + cardH)
-            when (mode) {
-                0 -> {
-                    drawCard(canvas, r, p.surface, p.border, 2f, 18f, fill, stroke)
-                    drawKicker(canvas, tag, 808f, by + 40f, p.muted, size = 16f)
-                }
-                1 -> {
-                    drawCard(canvas, r, p.surface, p.border, 2f, 18f, fill, stroke)
-                    fill.color = p.tension
-                    canvas.drawRoundRect(RectF(772f, by, 779f, by + cardH), 4f, 4f, fill)
-                    drawKicker(canvas, tag, 808f, by + 40f, p.tension, size = 16f)
-                }
-                else -> {
-                    drawCard(canvas, r, p.surfaceAlt, p.accent, 2.2f, 18f, fill, stroke)
-                    drawKicker(canvas, tag, 808f, by + 40f, p.accent, size = 16f)
-                }
+            val blockAlpha = when (mode) {
+                0 -> beat.setupAlpha * beat.oldDimFactor
+                1 -> tEase * beat.oldDimFactor
+                else -> fEase
             }
-            val bl = buildTextLayout(body, if (mode == 2) sansBold else sansRegular, 26f, p.text, 968, maxLines = 3, lineMult = 1.32f)
-            canvas.save()
-            canvas.translate(808f, by + 56f)
-            bl.draw(canvas)
-            canvas.restore()
+            if (mode == 2 && fEase < 0.04f) {
+                drawAnticipationCard(canvas, r, tag, "Building to the conceptual flip…", p, fill, stroke, tEase)
+            } else if (blockAlpha > 0.02f) {
+                val dy = if (mode == 2) (1f - fEase) * 18f else 0f
+                val rr = RectF(r.left, r.top + dy, r.right, r.bottom + dy)
+                when (mode) {
+                    0 -> {
+                        drawCard(canvas, rr, withAlpha(p.surface, blockAlpha), withAlpha(p.border, blockAlpha), 2f, 18f, fill, stroke)
+                        drawKicker(canvas, tag, 808f, by + 40f + dy, withAlpha(p.muted, blockAlpha), size = 16f)
+                    }
+                    1 -> {
+                        drawCard(canvas, rr, withAlpha(p.surface, blockAlpha), withAlpha(p.border, blockAlpha), 2f, 18f, fill, stroke)
+                        fill.color = withAlpha(p.tension, blockAlpha)
+                        canvas.drawRoundRect(RectF(772f, by + dy, 779f, by + cardH + dy), 4f, 4f, fill)
+                        drawKicker(canvas, tag, 808f, by + 40f + dy, withAlpha(p.tension, blockAlpha), size = 16f)
+                    }
+                    else -> {
+                        drawCard(canvas, rr, withAlpha(p.surfaceAlt, blockAlpha), withAlpha(p.accent, blockAlpha), 2.4f + beat.settleGlow, 18f, fill, stroke)
+                        drawKicker(canvas, tag, 808f, by + 40f + dy, withAlpha(p.accent, blockAlpha), size = 16f)
+                    }
+                }
+                val bl = buildTextLayout(body, if (mode == 2) sansBold else sansRegular, 26f, withAlpha(p.text, blockAlpha), 968, maxLines = 3, lineMult = 1.32f)
+                canvas.save()
+                canvas.translate(808f, by + 56f + dy)
+                bl.draw(canvas)
+                canvas.restore()
+            }
             by += cardH + gap
         }
     }
@@ -497,65 +609,85 @@ object NativeSlideRenderer {
         labels: List<String>,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        beat: SlideBeatState
     ) {
-        // Left Hub Node
         val hubRect = RectF(108f, 326f, 740f, 654f)
-        drawCard(canvas, hubRect, p.surfaceAlt, p.accent, 3f, 24f, fill, stroke)
-        drawKicker(canvas, "CONDUCTOR", 150f, 384f, p.accent, size = 17f)
-        val hubLayout = buildTextLayout(slide.screenHeadline, sansBold, 40f, p.text, 548, maxLines = 4, lineMult = 1.18f)
+        drawCard(canvas, hubRect, withAlpha(p.surfaceAlt, beat.setupAlpha), withAlpha(p.accent, beat.setupAlpha), 3f, 24f, fill, stroke)
+        drawKicker(canvas, "CONDUCTOR", 150f, 384f, withAlpha(p.accent, beat.setupAlpha), size = 17f)
+        val hubLayout = buildTextLayout(conciseCopy(slide.screenHeadline, 10), sansBold, 40f, withAlpha(p.text, beat.setupAlpha), 548, maxLines = 4, lineMult = 1.18f)
         canvas.save()
         canvas.translate(150f, 408f)
         hubLayout.draw(canvas)
         canvas.restore()
 
-        // Right 3 Spoke Nodes
         val spokeCentersY = listOf(338f, 490f, 642f)
+        val spokeAlphas = listOf(
+            SlideBeatState.easeOutCubic(beat.detail1Alpha),
+            SlideBeatState.easeOutCubic(beat.detail2Alpha),
+            SlideBeatState.easeOutCubic(beat.detail3Alpha)
+        )
         val hubOutX = 740f
         val hubOutY = 490f
         val spokeInX = 940f
 
-        stroke.color = p.accent
-        stroke.strokeWidth = 4f
-        for (sy in spokeCentersY) {
+        for (i in 0 until 3) {
+            val sa = spokeAlphas[i]
+            val sy = spokeCentersY[i]
+            stroke.color = withAlpha(p.accent, maxOf(0.16f, sa))
+            stroke.strokeWidth = if (sa > 0.3f) 4f else 2f
             val path = Path().apply {
                 moveTo(hubOutX, hubOutY)
                 cubicTo(hubOutX + 95f, hubOutY, spokeInX - 95f, sy, spokeInX, sy)
             }
             canvas.drawPath(path, stroke)
-            fill.color = p.accent
-            canvas.drawCircle(spokeInX, sy, 6f, fill)
+            if (sa > 0.05f) {
+                fill.color = withAlpha(p.accent, sa)
+                canvas.drawCircle(spokeInX, sy, 6f, fill)
+            }
         }
-        fill.color = p.accent
+        fill.color = withAlpha(p.accent, beat.setupAlpha)
         canvas.drawCircle(hubOutX, hubOutY, 7f, fill)
 
-        val idxPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 22f
-            color = p.accent
-            textAlign = Paint.Align.CENTER
-        }
-        val spokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 30f
-            color = p.text
-        }
         for (i in 0 until 3) {
+            val sa = spokeAlphas[i]
             val cy = spokeCentersY[i]
             val sr = RectF(spokeInX, cy - 58f, 1812f, cy + 58f)
-            drawCard(canvas, sr, p.surface, p.border, 2f, 18f, fill, stroke)
-            val badge = RectF(spokeInX + 28f, cy - 28f, spokeInX + 90f, cy + 28f)
-            fill.color = p.accentSoft
-            canvas.drawRoundRect(badge, 10f, 10f, fill)
-            canvas.drawText("0${i + 1}", badge.centerX(), cy + 8f, idxPaint)
-
-            val lbl = labels.getOrElse(i) { "Station ${i + 1}" }
-            val clipped = TextUtils.ellipsize(lbl, spokePaint, 720f, TextUtils.TruncateAt.END).toString()
-            canvas.drawText(clipped, spokeInX + 114f, cy + 10f, spokePaint)
+            if (sa < 0.04f) {
+                drawCard(canvas, sr, withAlpha(p.surface, 0.25f), withAlpha(p.border, 0.35f), 1.5f, 18f, fill, stroke)
+            } else {
+                val dx = (1f - sa) * 24f
+                val shifted = RectF(sr.left + dx, sr.top, sr.right + dx, sr.bottom)
+                drawCard(canvas, shifted, withAlpha(p.surface, sa), withAlpha(p.border, sa), 2f, 18f, fill, stroke)
+                val badge = RectF(spokeInX + 28f + dx, cy - 28f, spokeInX + 90f + dx, cy + 28f)
+                fill.color = withAlpha(p.accentSoft, sa)
+                canvas.drawRoundRect(badge, 10f, 10f, fill)
+                val idxPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = sansBold
+                    textSize = 22f
+                    color = withAlpha(p.accent, sa)
+                    textAlign = Paint.Align.CENTER
+                }
+                val spokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = sansBold
+                    textSize = 30f
+                    color = withAlpha(p.text, sa)
+                }
+                canvas.drawText("0${i + 1}", badge.centerX(), cy + 8f, idxPaint)
+                val lbl = labels.getOrElse(i) { "Station ${i + 1}" }
+                val clipped = TextUtils.ellipsize(lbl, spokePaint, 720f, TextUtils.TruncateAt.END).toString()
+                canvas.drawText(clipped, spokeInX + 114f + dx, cy + 10f, spokePaint)
+            }
         }
 
-        // Bottom Reframe Banner
-        drawBanner(canvas, RectF(108f, 738f, 1812f, 892f), "MENTAL MODEL SHIFT", slide.visualReframe, p, fill, stroke)
+        val bannerRect = RectF(108f, 738f, 1812f, 892f)
+        val fEase = SlideBeatState.easeOutCubic(beat.flipProgress)
+        if (fEase < 0.04f) {
+            drawAnticipationCard(canvas, bannerRect, "MENTAL MODEL SHIFT", "Connecting stations before the shift…", p, fill, stroke, beat.tensionFocus)
+        } else {
+            val dy = (1f - fEase) * 20f
+            drawBanner(canvas, RectF(bannerRect.left, bannerRect.top + dy, bannerRect.right, bannerRect.bottom + dy), "MENTAL MODEL SHIFT", conciseCopy(slide.visualReframe, 18), p, fill, stroke, fEase)
+        }
     }
 
     private fun drawValueInversion(
@@ -564,57 +696,71 @@ object NativeSlideRenderer {
         labels: List<String>,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        beat: SlideBeatState
     ) {
-        // Row 1: Collapsing Cost
+        val oldAlpha = (beat.setupAlpha * beat.oldDimFactor).coerceIn(0f, 1f)
+        val tEase = SlideBeatState.easeOutCubic(beat.tensionFocus)
+        val fEase = SlideBeatState.easeOutCubic(beat.flipProgress)
+
+        // Row 1: Collapsing Cost bar contracts dynamically as tension builds
         val r1 = RectF(108f, 276f, 1812f, 466f)
-        drawCard(canvas, r1, p.surface, p.border, 2f, 20f, fill, stroke)
-        drawKicker(canvas, "COLLAPSING COST / OLD BOTTLENECK", 146f, 318f, p.tension, size = 16f)
-        val tLayout = buildTextLayout(slide.cognitiveTension, sansRegular, 27f, p.text, 1628, maxLines = 2, lineMult = 1.30f)
+        drawCard(canvas, r1, withAlpha(p.surface, oldAlpha), withAlpha(p.border, oldAlpha), 2f, 20f, fill, stroke)
+        drawKicker(canvas, "COLLAPSING COST / OLD BOTTLENECK", 146f, 318f, withAlpha(p.tension, oldAlpha), size = 16f)
+        val tLayout = buildTextLayout(conciseCopy(slide.cognitiveTension, 16), sansRegular, 27f, withAlpha(p.text, oldAlpha), 1628, maxLines = 2, lineMult = 1.30f)
         canvas.save()
         canvas.translate(146f, 334f)
         tLayout.draw(canvas)
         canvas.restore()
 
         val track1 = RectF(146f, 424f, 1774f, 444f)
-        fill.color = p.bg
+        fill.color = withAlpha(p.bg, oldAlpha)
         canvas.drawRoundRect(track1, 10f, 10f, fill)
-        fill.color = p.tension
-        canvas.drawRoundRect(RectF(146f, 424f, 146f + track1.width() * 0.24f, 444f), 10f, 10f, fill)
+        val oldFillRatio = 0.72f - 0.48f * tEase
+        fill.color = withAlpha(p.tension, oldAlpha)
+        canvas.drawRoundRect(RectF(146f, 424f, 146f + track1.width() * oldFillRatio, 444f), 10f, 10f, fill)
 
-        // Row 2: New Scarcity / Leverage
+        // Row 2: New Scarcity / Leverage sweeps smoothly from 0% -> 92% on the flip!
         val r2 = RectF(108f, 492f, 1812f, 682f)
-        drawCard(canvas, r2, p.surface, p.border, 2f, 20f, fill, stroke)
-        drawKicker(canvas, "NEW SCARCITY / COMPOUNDING LEVERAGE", 146f, 534f, p.accent, size = 16f)
-        val vLayout = buildTextLayout(slide.visualReframe, sansBold, 28f, p.text, 1628, maxLines = 2, lineMult = 1.30f)
-        canvas.save()
-        canvas.translate(146f, 550f)
-        vLayout.draw(canvas)
-        canvas.restore()
+        if (fEase < 0.04f) {
+            drawAnticipationCard(canvas, r2, "NEW SCARCITY / COMPOUNDING LEVERAGE", "Inverting the cost curve…", p, fill, stroke, tEase)
+        } else {
+            drawCard(canvas, r2, withAlpha(p.surfaceAlt, fEase), withAlpha(p.accent, fEase), 2.2f + beat.settleGlow, 20f, fill, stroke)
+            drawKicker(canvas, "NEW SCARCITY / COMPOUNDING LEVERAGE", 146f, 534f, withAlpha(p.accent, fEase), size = 16f)
+            val vLayout = buildTextLayout(conciseCopy(slide.visualReframe, 16), sansBold, 28f, withAlpha(p.text, fEase), 1628, maxLines = 2, lineMult = 1.30f)
+            canvas.save()
+            canvas.translate(146f, 550f)
+            vLayout.draw(canvas)
+            canvas.restore()
 
-        val track2 = RectF(146f, 640f, 1774f, 660f)
-        fill.color = p.bg
-        canvas.drawRoundRect(track2, 10f, 10f, fill)
-        fill.color = p.accent
-        canvas.drawRoundRect(RectF(146f, 640f, 146f + track2.width() * 0.92f, 660f), 10f, 10f, fill)
+            val track2 = RectF(146f, 640f, 1774f, 660f)
+            fill.color = withAlpha(p.bg, fEase)
+            canvas.drawRoundRect(track2, 10f, 10f, fill)
+            fill.color = withAlpha(p.accent, fEase)
+            canvas.drawRoundRect(RectF(146f, 640f, 146f + track2.width() * (0.92f * fEase), 660f), 10f, 10f, fill)
+        }
 
-        // Bottom 3 Pillars
+        // Bottom 3 Pillars stagger cleanly
         val gap = 22f
         val colW = (1704f - gap * 2f) / 3f
-        val numPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 26f
-            color = p.accent
-        }
+        val pAlphas = listOf(beat.detail1Alpha, beat.detail2Alpha, beat.detail3Alpha)
         for (i in 0 until 3) {
+            val pa = SlideBeatState.easeOutCubic(pAlphas[i]) * fEase
+            if (pa <= 0.02f) continue
+            val dy = (1f - pa) * 16f
             val left = 108f + i * (colW + gap)
-            val pr = RectF(left, 712f, left + colW, 892f)
-            drawCard(canvas, pr, p.surfaceAlt, p.border, 2f, 18f, fill, stroke)
-            canvas.drawText("0${i + 1}", left + 30f, 764f, numPaint)
+            val pr = RectF(left, 712f + dy, left + colW, 892f + dy)
+            drawCard(canvas, pr, withAlpha(p.surfaceAlt, pa), withAlpha(p.border, pa), 2f, 18f, fill, stroke)
+            val numPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = sansBold
+                textSize = 26f
+                color = withAlpha(p.accent, pa)
+            }
+            canvas.drawText("0${i + 1}", left + 30f, 764f + dy, numPaint)
             val lbl = labels.getOrElse(i) { "Pillar ${i + 1}" }
-            val pl = buildTextLayout(lbl, sansBold, 27f, p.text, (colW - 60f).toInt(), maxLines = 2, lineMult = 1.25f)
+            val pl = buildTextLayout(lbl, sansBold, 27f, withAlpha(p.text, pa), (colW - 60f).toInt(), maxLines = 2, lineMult = 1.25f)
             canvas.save()
-            canvas.translate(left + 30f, 782f)
+            canvas.translate(left + 30f, 782f + dy)
             pl.draw(canvas)
             canvas.restore()
         }
@@ -626,46 +772,87 @@ object NativeSlideRenderer {
         labels: List<String>,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        beat: SlideBeatState
     ) {
-        drawBanner(canvas, RectF(108f, 276f, 1812f, 434f), "THE NEW PLAYBOOK", slide.visualReframe, p, fill, stroke)
+        val fEase = SlideBeatState.easeOutCubic(maxOf(beat.setupAlpha * 0.85f, beat.flipProgress))
+        drawBanner(canvas, RectF(108f, 276f, 1812f, 434f), "THE NEW PLAYBOOK", conciseCopy(slide.visualReframe, 18), p, fill, stroke, fEase)
 
         val arrowSpace = 68f
         val colW = (1704f - arrowSpace * 2f) / 3f
-        val numPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 30f
-            color = p.accent
-            textAlign = Paint.Align.CENTER
-        }
-        val arrowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = sansBold
-            textSize = 44f
-            color = p.accent
-            textAlign = Paint.Align.CENTER
-        }
+        val stepAlphas = listOf(
+            SlideBeatState.easeOutCubic(beat.detail1Alpha),
+            SlideBeatState.easeOutCubic(beat.detail2Alpha),
+            SlideBeatState.easeOutCubic(beat.detail3Alpha)
+        )
 
         for (i in 0 until 3) {
+            val sa = stepAlphas[i]
             val left = 108f + i * (colW + arrowSpace)
             val cr = RectF(left, 472f, left + colW, 888f)
-            drawCard(canvas, cr, p.surface, p.border, 2f, 22f, fill, stroke)
+            if (sa < 0.04f) {
+                drawCard(canvas, cr, withAlpha(p.surface, 0.25f), withAlpha(p.border, 0.35f), 1.5f, 22f, fill, stroke)
+            } else {
+                val dy = (1f - sa) * 24f
+                val shifted = RectF(cr.left, cr.top + dy, cr.right, cr.bottom + dy)
+                drawCard(canvas, shifted, withAlpha(p.surface, sa), withAlpha(p.accent, sa * (0.45f + 0.55f * beat.settleGlow)), 2f, 22f, fill, stroke)
 
-            val badge = RectF(left + 38f, 514f, left + 104f, 580f)
-            fill.color = p.accentSoft
-            canvas.drawRoundRect(badge, 14f, 14f, fill)
-            canvas.drawText("0${i + 1}", badge.centerX(), 558f, numPaint)
+                val numPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = sansBold
+                    textSize = 30f
+                    color = withAlpha(p.accent, sa)
+                    textAlign = Paint.Align.CENTER
+                }
+                val badge = RectF(left + 38f, 514f + dy, left + 104f, 580f + dy)
+                fill.color = withAlpha(p.accentSoft, sa)
+                canvas.drawRoundRect(badge, 14f, 14f, fill)
+                canvas.drawText("0${i + 1}", badge.centerX(), 558f + dy, numPaint)
 
-            val lbl = labels.getOrElse(i) { "Step ${i + 1}" }
-            val sl = buildTextLayout(lbl, sansBold, 34f, p.text, (colW - 76f).toInt(), maxLines = 4, lineMult = 1.25f)
-            canvas.save()
-            canvas.translate(left + 38f, 616f)
-            sl.draw(canvas)
-            canvas.restore()
+                val lbl = labels.getOrElse(i) { "Step ${i + 1}" }
+                val sl = buildTextLayout(lbl, sansBold, 34f, withAlpha(p.text, sa), (colW - 76f).toInt(), maxLines = 4, lineMult = 1.25f)
+                canvas.save()
+                canvas.translate(left + 38f, 616f + dy)
+                sl.draw(canvas)
+                canvas.restore()
 
-            if (i < 2) {
-                canvas.drawText("→", left + colW + arrowSpace / 2f, 694f, arrowPaint)
+                if (i < 2 && stepAlphas[i + 1] > 0.05f) {
+                    val arrowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = sansBold
+                        textSize = 44f
+                        color = withAlpha(p.accent, stepAlphas[i + 1])
+                        textAlign = Paint.Align.CENTER
+                    }
+                    canvas.drawText("→", left + colW + arrowSpace / 2f, 694f, arrowPaint)
+                }
             }
         }
+    }
+
+    private fun drawAnticipationCard(
+        canvas: Canvas,
+        rect: RectF,
+        kicker: String,
+        subtext: String,
+        p: Palette,
+        fill: Paint,
+        stroke: Paint,
+        pulse: Float
+    ) {
+        val alpha = 0.25f + 0.20f * pulse
+        fill.color = withAlpha(p.surface, alpha)
+        canvas.drawRoundRect(rect, 20f, 20f, fill)
+        stroke.color = withAlpha(p.accent, 0.22f + 0.35f * pulse)
+        stroke.strokeWidth = 2f
+        stroke.pathEffect = DashPathEffect(floatArrayOf(14f, 12f), 0f)
+        canvas.drawRoundRect(rect, 20f, 20f, stroke)
+        stroke.pathEffect = null
+        drawKicker(canvas, kicker, rect.left + 36f, rect.top + 48f, withAlpha(p.muted, 0.7f), size = 15f)
+        val hint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = sansRegular
+            textSize = 23f
+            color = withAlpha(p.muted, 0.55f + 0.25f * pulse)
+        }
+        canvas.drawText(subtext, rect.left + 36f, rect.top + 88f, hint)
     }
 
     private fun drawBanner(
@@ -675,13 +862,15 @@ object NativeSlideRenderer {
         body: String,
         p: Palette,
         fill: Paint,
-        stroke: Paint
+        stroke: Paint,
+        alpha: Float = 1f
     ) {
-        drawCard(canvas, rect, p.surface, p.border, 1.5f, 16f, fill, stroke)
-        fill.color = p.accent
+        if (alpha <= 0.02f) return
+        drawCard(canvas, rect, withAlpha(p.surface, alpha), withAlpha(p.border, alpha), 1.5f, 16f, fill, stroke)
+        fill.color = withAlpha(p.accent, alpha)
         canvas.drawRoundRect(RectF(rect.left, rect.top, rect.left + 7f, rect.bottom), 4f, 4f, fill)
-        drawKicker(canvas, kicker, rect.left + 36f, rect.top + 40f, p.accent, size = 15f)
-        val bl = buildTextLayout(body, sansMedium, 28f, p.text, (rect.width() - 72f).toInt(), maxLines = 2, lineMult = 1.34f)
+        drawKicker(canvas, kicker, rect.left + 36f, rect.top + 40f, withAlpha(p.accent, alpha), size = 15f)
+        val bl = buildTextLayout(body, sansMedium, 28f, withAlpha(p.text, alpha), (rect.width() - 72f).toInt(), maxLines = 2, lineMult = 1.34f)
         canvas.save()
         canvas.translate(rect.left + 36f, rect.top + 56f)
         bl.draw(canvas)

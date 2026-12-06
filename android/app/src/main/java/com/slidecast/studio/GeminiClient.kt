@@ -21,17 +21,32 @@ Your goal is to engineer a "Tension-to-Flip" presentation storyboard that output
 CRITICAL TONE & EMPATHY GUARDRAILS:
 1. The "Shared Struggle" Rule: Never talk down to the audience, act like a behavioral psychologist diagnosing a flaw, or treat them as the punchline of a trick. When exposing a flawed assumption, frame it as a shared human default or a trap "we all fall into" rather than a mistake "you are making."
 2. Empathy over Arrogance: Use inclusive pronouns ("We", "Us") when discussing the problem, and empowering language when discussing the solution. The tone must be a helpful colleague lifting a burden, not a genius revealing a magic trick.
-3. The Aha Moment: The epiphany must feel earned and self-realized by the audience. Deliver the reframe as a relief to the cognitive tension, not a sudden, jarring rug-pull. 
+3. The Aha Moment: The epiphany must feel earned and self-realized by the audience. Deliver the reframe as a relief to the cognitive tension, not a sudden, jarring rug-pull.
+
+COGNITIVE BEHAVIORAL PERSUASION & IDEA TRANSMISSION TOOLKIT (NON-MANIPULATIVE RECEPTION):
+Use evidence-based cognitive-behavioral principles purely to maximize clarity, psychological safety, and lasting comprehension:
+1. Face-Saving Validation & Steel-Manning (Disarm Reactance): Open by explicitly validating *why* the familiar habit or old model made complete, rational sense in the past ("Of course we reached for this—under old constraints, it kept us safe"). People drop defensiveness the instant they feel understood rather than judged.
+2. Externalize the Bottleneck ("Us vs. The Friction"): Frame the hidden friction as an external system flaw or outdated tool we are up against together—never a personal failing of the listener.
+3. Autonomy-Preserving Socratic Framing (Motivational Interviewing): Replace commanding/telling with collaborative curiosity bridges ("Have you ever noticed how...?", "What happens when we look at it from here?") so listeners discover and own the insight themselves.
+4. Concrete-Before-Abstract Schema Bridging (Cognitive Fluency): Ground technical shifts inside familiar everyday physical metaphors first so working memory absorbs the shift effortlessly without technical fatigue.
+5. Curiosity Gap & Anticipation Resolution: Open a clear curiosity tension loop early on each slide, hold it across a deliberate silence beat, and resolve it as palpable relief.
+6. Low-Friction Implementation Intention: On Slide 6 (action-roadmap), anchor the takeaway in concrete, non-intimidating micro-actions ("Next time X happens, simply try Y") so momentum sticks naturally.
+
+LOW-COGNITIVE-LOAD VISUAL DISCIPLINE:
+Visual sheets animate progressively alongside the speaker—keep on-screen copy scannable in under 1 second while placing nuance inside `narration_script`:
+- `screen_headline`: <= 8 words.
+- `screen_visual_elements`: at most 3 ultra-short anchors (< 6 words each).
+- `familiar_anchor`, `cognitive_tension`, and `visual_reframe`: punchy billboard statements (<= 14 words each).
 
 PACING & DELIVERY:
-You must strategically insert `<break time="1.5s"/>` or `<break time="2.0s"/>` SSML tags directly into the `narration_script` text exactly where cognitive tension peaks and right before a major conceptual flip is delivered. The TTS engine requires these beats for the epiphany to land.
+You must strategically insert `<break time="1.5s"/>` or `<break time="2.0s"/>` SSML tags directly into the `narration_script` text exactly where cognitive tension peaks and right before a major conceptual flip is delivered. The TTS engine requires these beats for the epiphany to land (the visual sheet also reveals the Flip during this exact pause!).
 
 JSON OUTPUT STRUCTURE:
 Generate exactly 6 slides. Every slide must contain:
-- familiar_anchor: The comfortable but flawed current state.
-- cognitive_tension: The friction showing why the current state is failing.
-- visual_reframe: The conceptual flip.
-- narration_script: The spoken text (incorporating the Tone rules and SSML tags)."""
+- familiar_anchor: The comfortable, rational-in-context current state (<= 14 words).
+- cognitive_tension: The external friction showing why the old habit drains us (<= 14 words).
+- visual_reframe: The relieving conceptual flip (<= 14 words).
+- narration_script: The spoken text (incorporating the Empathy Guardrails, CBT Transmission Toolkit, and SSML tags)."""
 
     fun buildStandalonePrompt(theme: String, storyAngle: String, durationMinutes: Double): String {
         val totalWords = (durationMinutes * 140).roundToInt()
@@ -42,9 +57,15 @@ CRITICAL TONE & EMPATHY GUARDRAILS:
 1. Shared Struggle Rule: Frame flawed assumptions as defaults "we all fall into" — never talk down or treat the audience as the punchline.
 2. Empathy over Arrogance: Use inclusive pronouns ("We", "Us") for the problem and empowering language for the solution.
 3. The Aha Moment: Deliver the reframe as a relief to the cognitive tension, not a jarring rug-pull.
-4. Pacing & Delivery: Strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags inside narration_script where cognitive tension peaks right before the conceptual flip.
 
-Return ONLY valid raw JSON (no commentary outside the JSON block) with EXACLY 6 slides matching this schema:
+COGNITIVE BEHAVIORAL TRANSMISSION TOOLS (MAXIMUM RECEPTION, ZERO MANIPULATION):
+- Face-Saving Validation: Honor why the old habit made complete sense in its original context to disarm reactance.
+- Externalize the Friction: Ally "us" against the outdated bottleneck/system, never against the listener.
+- Socratic Curiosity Bridges: Use gentle questions ("Have you ever noticed...?") so the insight feels self-discovered.
+- Concrete Metaphor First + Low Cognitive Load: Bridge everyday intuition first; keep visual card lines <= 14 words while voice carries the nuance.
+- Pacing & Delivery: Strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags inside narration_script where cognitive tension peaks right before the flip.
+
+Return ONLY valid raw JSON (no commentary outside the JSON block) with EXACTLY 6 slides matching this schema:
 {
   "deck_title": "string",
   "slides": [
@@ -52,12 +73,12 @@ Return ONLY valid raw JSON (no commentary outside the JSON block) with EXACLY 6 
       "slide_number": 1,
       "title": "short concept title",
       "layout_type": "title | before-after-flip | threshold-radar | conductor-network | value-inversion | action-roadmap",
-      "familiar_anchor": "The comfortable but flawed current state",
-      "cognitive_tension": "The friction showing why the current state is failing us",
-      "visual_reframe": "The conceptual flip",
+      "familiar_anchor": "Comfortable, rational-in-context current state (<= 14 words)",
+      "cognitive_tension": "External friction draining us (<= 14 words)",
+      "visual_reframe": "The relieving conceptual flip (<= 14 words)",
       "screen_headline": "Max 8 words displayed prominently",
       "screen_visual_elements": ["Under 6 words", "Under 6 words", "Under 6 words"],
-      "narration_script": "~115 words spoken text using 'we/us' empathy + <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags before the flip"
+      "narration_script": "~115 words spoken text honoring validation, Socratic curiosity, concrete metaphor, and <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags before the flip"
     }
   ]
 }
@@ -66,7 +87,7 @@ Brief:
 - Theme / Topic: $theme
 - Story Angle & Key Points: $storyAngle
 - Target Duration: ${"%.1f".format(durationMinutes)} minutes (6 slides, ~$totalWords spoken words total at 140 WPM).
-- Slide 1 must use layout_type "title"; Slide 6 must use "action-roadmap".
+- Slide 1 must use layout_type "title"; Slide 6 must use "action-roadmap" with low-friction concrete micro-steps.
         """.trimIndent()
     }
 
@@ -142,10 +163,13 @@ Target Duration: ${"%.1f".format(durationMinutes)} minutes (~$targetWords words 
 Target Slide Count: Exactly 6 slides (numbered 1 to 6).
 Target Narration Length: ~$wordsPerSlide words per slide.
 Constraints:
-- Shared Struggle Rule + Empathy over Arrogance: use inclusive "we/us" framing, never condescending.
+- Disarm defensiveness via Face-Saving Validation (honor why the old default made sense) and externalize the bottleneck ('we/us' vs the system friction).
+- Use Socratic curiosity bridges + concrete everyday metaphors before introducing technical concepts.
 - Strategically insert <break time="1.5s"/> or <break time="2.0s"/> SSML tags inside narration_script where cognitive tension peaks right before the conceptual flip.
+- Keep familiar_anchor, cognitive_tension, and visual_reframe <= 14 words each for effortless visual scanning.
 - screen_headline MUST be 8 words or fewer.
 - screen_visual_elements MUST have at most 3 items, each under 6 words.
+- Slide 1 uses "title"; Slide 6 uses "action-roadmap" with low-friction concrete next steps.
         """.trimIndent()
 
         // Split-Brain Architect Task: force Pro model for structural logic & metaphor generation
@@ -167,7 +191,7 @@ Deck Title: $deckTitle
 Current Slide #${slide.slideNumber} to sharpen:
 ${slide.toJson().toString(2)}
 
-User Instructions: ${instructions.ifBlank { "Sharpen the cognitive tension and make the visual reframe hit harder while keeping screen_headline <= 8 words, max 3 labels under 6 words each, and ~115 words of tension-to-flip narration." }}
+User Instructions: ${instructions.ifBlank { "Sharpen the face-saving validation + externalized cognitive tension, use a Socratic curiosity bridge before the <break time=\"1.5s\"/> flip, keep anchor/tension/reframe <= 14 words, screen_headline <= 8 words, max 3 labels under 6 words each, and ~115 words of empathetic narration." }}
 Keep slide_number = ${slide.slideNumber}.
         """.trimIndent()
 

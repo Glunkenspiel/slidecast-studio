@@ -68,7 +68,7 @@ class RenderRequest(BaseModel):
     tts_provider: Literal["edge", "gcp"] = Field(default="edge")
     use_premium_voice: bool = Field(default=False)
     slide_theme: Literal["obsidian", "slate", "ivory", "emerald"] = Field(default="obsidian")
-    burn_captions: bool = Field(default=True)
+    burn_captions: bool = Field(default=False)
     crossfade_seconds: float = Field(default=0.45, ge=0.0, le=1.5)
     include_intro: bool = Field(default=True)
     splash_style: SplashStyle = Field(default="edison")

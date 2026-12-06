@@ -28,9 +28,9 @@ from app.schemas import (
     SaveDeckRequest,
     VoicePreviewRequest,
 )
-from app.slide_renderer import render_slide_html, render_slides_to_pngs
+from app.slide_renderer import render_slide_beats_to_pngs, render_slide_html, render_slides_to_pngs
 from app.tts_service import VOICE_CATALOG, SlideAudioResult, probe_audio_duration, synthesize_slide_audio
-from app.video_assembler import PADDING_TAIL_SEC, POST_SPLASH_PAUSE_SEC, assemble_video
+from app.video_assembler import PADDING_TAIL_SEC, POST_SPLASH_PAUSE_SEC, SLIDE_LEAD_IN_SEC, assemble_video
 
 load_dotenv()
 
@@ -389,20 +389,21 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             else:
                 raise RuntimeError(f"TTS failed on Slide {failed_idx}: {fail_err}")
 
-        # Step 2: Render 1920x1080 PNG slides via Playwright (45% -> 75%)
-        job.log("Launching Playwright Chromium to render 1920x1080 slides...", 48, "Slide Capture")
+        # Step 2: Render 1920x1080 progressive 3-beat slide PNGs via Playwright (45% -> 75%)
+        job.log("Capturing dynamic Setup / Tension / Flip slide states...", 48, "Slide Capture")
 
         def _on_slide_png(done: int, count: int) -> None:
             pct = 48 + int((done / count) * 27)
-            job.log(f"Captured 1080p PNG for Slide {done}/{count}", pct, "Slide Capture")
+            job.log(f"Captured 3 dynamic beats for Slide {done}/{count}", pct, "Slide Capture")
 
-        slide_pngs = await render_slides_to_pngs(
+        beat_pngs = await render_slide_beats_to_pngs(
             slides=slides,
             deck_title=req.plan.deck_title,
             output_dir=slides_dir,
             slide_theme=req.slide_theme,
             on_slide_done=_on_slide_png,
         )
+        slide_pngs = [b[2] for b in beat_pngs]
 
         # Optional Step 2.5: Prepare cached Conveyor Belt intro splash + jingle
         effective_style = normalize_splash_style(req.splash_style) if req.include_intro else "none"
@@ -419,7 +420,7 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             if candidate.exists():
                 bgm_path = candidate
 
-        job.log("Assembling final MP4 with FFmpeg crossfades and captions...", 80, "FFmpeg Mastering")
+        job.log("Assembling dynamic beat-synced MP4 with FFmpeg crossfades...", 80, "FFmpeg Mastering")
 
         def _on_ffmpeg_status(msg: str) -> None:
             job.log(msg, min(95, job.percent + 5), "FFmpeg Mastering")
@@ -435,11 +436,12 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             bgm_path=bgm_path,
             bgm_volume=req.bgm_volume,
             on_status=_on_ffmpeg_status,
+            slide_beat_pngs=beat_pngs,
         )
 
         intro_dur = duration_for_style(effective_style) if intro_mp4 else 0.0
-        post_splash_pause = POST_SPLASH_PAUSE_SEC if intro_mp4 else 0.0
-        total_dur = sum(r.duration_sec + PADDING_TAIL_SEC for r in audio_results) + intro_dur + post_splash_pause
+        lead_ins = (POST_SPLASH_PAUSE_SEC if intro_mp4 else SLIDE_LEAD_IN_SEC) + max(0, len(audio_results) - 1) * SLIDE_LEAD_IN_SEC
+        total_dur = sum(r.duration_sec + PADDING_TAIL_SEC for r in audio_results) + intro_dur + lead_ins
         job.duration_sec = round(total_dur, 1)
         job.download_filename = _build_video_filename(req.plan.deck_title)
         job.video_url = f"/api/videos/{job.job_id}.mp4"

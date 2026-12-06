@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.intro_splash import ensure_intro_splash_mp4
 from app.main import SAMPLE_DECK, app
 from app.schemas import EpiphanySlide
-from app.slide_renderer import render_slide_html, render_slides_to_pngs
+from app.slide_renderer import render_slide_beats_to_pngs, render_slide_html, render_slides_to_pngs
 from app.tts_service import CaptionCue, SlideAudioResult
 from app.video_assembler import assemble_video
 
@@ -82,15 +82,17 @@ async def _run_render_pipeline_check() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        pngs = await render_slides_to_pngs(
+        beat_pngs = await render_slide_beats_to_pngs(
             slides=slides,
             deck_title=SAMPLE_DECK.deck_title,
             output_dir=work / "slides",
             slide_theme="obsidian",
         )
-        assert len(pngs) == 2
-        for p in pngs:
-            assert p.exists() and p.stat().st_size > 10_000
+        assert len(beat_pngs) == 2
+        pngs = [b[2] for b in beat_pngs]
+        for b in beat_pngs:
+            for p in b:
+                assert p.exists() and p.stat().st_size > 10_000
 
         audio_results: list[SlideAudioResult] = []
         for idx, slide in enumerate(slides, start=1):
@@ -105,7 +107,7 @@ async def _run_render_pipeline_check() -> None:
                     "-f",
                     "lavfi",
                     "-i",
-                    f"sine=frequency={440 + idx * 80}:duration=2.0",
+                    f"sine=frequency={440 + idx * 80}:duration=2.5",
                     "-c:a",
                     "libmp3lame",
                     str(mp3),
@@ -114,8 +116,9 @@ async def _run_render_pipeline_check() -> None:
             audio_results.append(
                 SlideAudioResult(
                     audio_path=mp3,
-                    duration_sec=2.0,
-                    cues=[CaptionCue(0.1, 1.9, slide.screen_headline)],
+                    duration_sec=2.5,
+                    cues=[CaptionCue(0.1, 2.3, slide.screen_headline)],
+                    break_offsets=[(1.1, 1.5)] if idx == 1 else [],
                 )
             )
 
@@ -131,6 +134,7 @@ async def _run_render_pipeline_check() -> None:
             burn_captions=True,
             crossfade_seconds=0.4,
             intro_mp4=intro_mp4,
+            slide_beat_pngs=beat_pngs,
         )
         assert out_mp4.exists() and out_mp4.stat().st_size > 20_000
         srt_text = (work / "captions.srt").read_text(encoding="utf-8")

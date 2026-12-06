@@ -44,8 +44,16 @@ object MediaCodecVideoAssembler {
     private const val TARGET_SAMPLE_RATE = 44100
     private const val TARGET_CHANNELS = 2
     private const val AUDIO_BITRATE = 128_000
-    private const val TAIL_PAD_SEC = 0.55
+    private const val TAIL_PAD_SEC = 1.45
     internal const val POST_SPLASH_PAUSE_SEC = 1.0
+    internal const val SLIDE_LEAD_IN_SEC = 0.65
+
+    private data class SlideTimeline(
+        val preRollSec: Double,
+        val speechDurSec: Double,
+        val segDurSec: Double,
+        val flipTriggerSec: Double
+    )
 
     suspend fun assembleIntroOnlyMp4(
         workDir: File,
@@ -112,17 +120,20 @@ object MediaCodecVideoAssembler {
 
         val style = IntroSplashGenerator.normalizeStyle(splashStyle)
         val includeIntro = style != IntroSplashGenerator.STYLE_NONE
-        val fade = crossfadeSec.coerceIn(0.0, TAIL_PAD_SEC - 0.05)
+        val fade = crossfadeSec.coerceIn(0.0, 0.55)
 
         // 1. Resample jingle + all slide narration clips to universal 44100 Hz Stereo PCM on disk
         onProgress(42, "Resampling ${slides.size} slide audio tracks to 44.1kHz stereo...")
         val rawPcmFile = File(workDir, "full_pcm.raw")
         val startOffsets = mutableListOf<Double>()
         val segDurs = mutableListOf<Double>()
+        val timelines = mutableListOf<SlideTimeline>()
         val allCues = mutableListOf<CaptionCue>()
         var cursor = 0.0
         val padBytes = ((TAIL_PAD_SEC * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
         val silenceBuf = ByteArray(padBytes)
+        val firstLeadBuf = ByteArray(((if (includeIntro) POST_SPLASH_PAUSE_SEC else SLIDE_LEAD_IN_SEC) * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
+        val slideLeadBuf = ByteArray((SLIDE_LEAD_IN_SEC * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
         var introDur = 0.0
 
         rawPcmFile.outputStream().buffered().use { out ->
@@ -134,23 +145,25 @@ object MediaCodecVideoAssembler {
                     cursor = introDur
                 }
             }
-            val preRollSec = if (includeIntro) POST_SPLASH_PAUSE_SEC else 0.0
-            val preRollSilenceBuf = if (preRollSec > 0.0) {
-                ByteArray((preRollSec * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
-            } else {
-                ByteArray(0)
-            }
             for ((idx, clip) in audioClips.withIndex()) {
-                val slidePreRoll = if (idx == 0) preRollSec else 0.0
+                val slidePreRoll = if (idx == 0 && includeIntro) POST_SPLASH_PAUSE_SEC else SLIDE_LEAD_IN_SEC
+                val leadBuf = if (idx == 0) firstLeadBuf else slideLeadBuf
                 startOffsets.add(cursor)
                 val resampled = resampleToTargetStereo(clip.pcmBytes, clip.sampleRate, clip.channels)
-                if (slidePreRoll > 0.0 && preRollSilenceBuf.isNotEmpty()) {
-                    out.write(preRollSilenceBuf)
+                if (leadBuf.isNotEmpty()) {
+                    out.write(leadBuf)
                 }
                 out.write(resampled)
                 out.write(silenceBuf)
+
                 val actualDur = resampled.size.toDouble() / (TARGET_SAMPLE_RATE * TARGET_CHANNELS * 2)
                 val segDur = slidePreRoll + actualDur + TAIL_PAD_SEC
+                val rawBreakStart = clip.breakOffsetsSec.firstOrNull()?.first
+                    ?: (actualDur * 0.48)
+                val flipRel = (slidePreRoll + rawBreakStart + 0.16)
+                    .coerceIn(slidePreRoll + 0.65, slidePreRoll + maxOf(0.85, actualDur - 0.65))
+
+                timelines.add(SlideTimeline(slidePreRoll, actualDur, segDur, flipRel))
                 segDurs.add(segDur)
                 for (cue in clip.cues) {
                     allCues.add(
@@ -193,8 +206,8 @@ object MediaCodecVideoAssembler {
         }
         effectivePcmFile.delete()
 
-        // 3. Encode 1920x1080 H.264 video track with native 1080p Canvas slides, crossfades & captions
-        onProgress(64, "Encoding 1080p H.264 video across ${slides.size} slides (${"%.1f".format(totalDurationSec)}s)...")
+        // 3. Encode 1920x1080 H.264 video track with dynamic beat-synced Canvas slides, crossfades & captions
+        onProgress(64, "Encoding 1080p dynamic beat-synced video across ${slides.size} slides (${"%.1f".format(totalDurationSec)}s)...")
         val tempVideo = File(workDir, "video_only.mp4")
         var currentSlideMsg = "Encoding intro bumper..."
         encodeH264Video(
@@ -209,6 +222,7 @@ object MediaCodecVideoAssembler {
             splashStyle = style,
             introDurationSec = introDur,
             outputFile = tempVideo,
+            slideTimelines = timelines,
             onSlideEntered = { idx, total ->
                 val sTitle = slides[idx].title
                 val t0 = startOffsets[idx]
@@ -482,6 +496,47 @@ object MediaCodecVideoAssembler {
         }
     }
 
+    private fun quantize(v: Float): Float = (v.coerceIn(0f, 1f) * 25f).roundToInt() / 25f
+
+    private fun computeSlideBeatState(tInSlide: Double, tl: SlideTimeline?): SlideBeatState {
+        if (tl == null) return SlideBeatState.FULL
+
+        val leadEnd = tl.preRollSec
+        // Tension rises cleanly right after narration begins and before the anticipation flip
+        val tensionStart = leadEnd + 0.15
+        val tensionDur = 0.55
+        val rawTension = ((tInSlide - tensionStart) / tensionDur).toFloat().coerceIn(0f, 1f)
+
+        // Dynamic Flip reveal triggers right at the SSML anticipation break (or ~48% speech)
+        val flipStart = tl.flipTriggerSec
+        val flipDur = 0.48
+        val rawFlip = ((tInSlide - flipStart) / flipDur).toFloat().coerceIn(0f, 1f)
+
+        // Staggered station/pillar/step reveals follow along across the second half of speech
+        val postFlipEnd = maxOf(flipStart + 0.85, leadEnd + tl.speechDurSec - 0.35)
+        val span = maxOf(0.6, postFlipEnd - (flipStart + 0.12))
+        val d1 = ((tInSlide - (flipStart + 0.12)) / 0.38).toFloat().coerceIn(0f, 1f)
+        val d2 = ((tInSlide - (flipStart + 0.12 + span * 0.36)) / 0.38).toFloat().coerceIn(0f, 1f)
+        val d3 = ((tInSlide - (flipStart + 0.12 + span * 0.72)) / 0.38).toFloat().coerceIn(0f, 1f)
+
+        // Gentle reflective glow ramps in as voice finishes into the 1.45s End Lull
+        val lullStart = leadEnd + tl.speechDurSec
+        val rawSettle = ((tInSlide - lullStart) / 0.50).toFloat().coerceIn(0f, 1f)
+
+        val oldDim = 1f - 0.46f * SlideBeatState.easeOutCubic(rawFlip)
+
+        return SlideBeatState(
+            setupAlpha = 1f,
+            tensionFocus = quantize(rawTension),
+            flipProgress = quantize(rawFlip),
+            detail1Alpha = quantize(d1),
+            detail2Alpha = quantize(d2),
+            detail3Alpha = quantize(d3),
+            oldDimFactor = quantize(oldDim),
+            settleGlow = quantize(rawSettle)
+        )
+    }
+
     private fun encodeH264Video(
         slides: List<EpiphanySlide>,
         deckTitle: String,
@@ -494,6 +549,7 @@ object MediaCodecVideoAssembler {
         splashStyle: String,
         introDurationSec: Double = 0.0,
         outputFile: File,
+        slideTimelines: List<SlideTimeline> = emptyList(),
         onSlideEntered: (Int, Int) -> Unit,
         onFrameProgress: (Double) -> Unit
     ) {
@@ -517,24 +573,34 @@ object MediaCodecVideoAssembler {
 
         val compositeBmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(compositeBmp)
-        val opaquePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = 255 }
         val crossfadePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-        // Two-slot on-demand native slide Bitmap cache (uses <= 16MB RAM even for 15+ slides!)
-        val slideCache = LinkedHashMap<Int, Bitmap>(4, 0.75f, true)
-        fun getSlideBitmap(idx: Int): Bitmap {
-            slideCache[idx]?.let { return it }
+        // Incoming slide initial Lead-In beat cache (max 2 bitmaps so crossfades are zero-jank)
+        val leadInBeat = SlideBeatState(
+            setupAlpha = 1f,
+            tensionFocus = 0f,
+            flipProgress = 0f,
+            detail1Alpha = 0f,
+            detail2Alpha = 0f,
+            detail3Alpha = 0f,
+            oldDimFactor = 1f,
+            settleGlow = 0f
+        )
+        val incomingCache = LinkedHashMap<Int, Bitmap>(4, 0.75f, true)
+        fun getIncomingLeadBitmap(idx: Int): Bitmap {
+            incomingCache[idx]?.let { return it }
             val rendered = NativeSlideRenderer.renderSlideBitmap(
                 slide = slides[idx],
                 slideIndexOneBased = idx + 1,
                 totalSlides = slides.size,
                 deckTitle = deckTitle,
-                slideTheme = slideTheme
+                slideTheme = slideTheme,
+                beatState = leadInBeat
             )
-            slideCache[idx] = rendered
-            while (slideCache.size > 2) {
-                val eldestKey = slideCache.entries.first().key
-                slideCache.remove(eldestKey)?.recycle()
+            incomingCache[idx] = rendered
+            while (incomingCache.size > 2) {
+                val eldestKey = incomingCache.entries.first().key
+                incomingCache.remove(eldestKey)?.recycle()
             }
             return rendered
         }
@@ -589,6 +655,7 @@ object MediaCodecVideoAssembler {
             var lastFadeAlpha = -1
             var lastEntryAlpha = -1
             var lastCaption: String? = null
+            var lastBeatState: SlideBeatState? = null
             var highestReportedSlide = -1
 
             for (frame in 0 until totalFrames) {
@@ -599,6 +666,7 @@ object MediaCodecVideoAssembler {
                     egl.uploadBitmap(compositeBmp)
                     lastSlideIdx = -1
                     lastEntryAlpha = -1
+                    lastBeatState = null
                 } else {
                     val slideIdx = findSlideIndex(tSec, startOffsets)
                     if (slideIdx > highestReportedSlide) {
@@ -606,7 +674,8 @@ object MediaCodecVideoAssembler {
                         onSlideEntered(slideIdx, slides.size)
                     }
 
-                    val segEnd = startOffsets[slideIdx] + segDurs[slideIdx]
+                    val segStart = startOffsets[slideIdx]
+                    val segEnd = segStart + segDurs[slideIdx]
                     val fadeAlpha = if (fadeSec > 0.0 && slideIdx < slides.lastIndex && tSec >= segEnd - fadeSec) {
                         (((tSec - (segEnd - fadeSec)) / fadeSec).coerceIn(0.0, 1.0) * 255.0).roundToInt()
                     } else {
@@ -618,24 +687,34 @@ object MediaCodecVideoAssembler {
                     } else {
                         255
                     }
+                    val beatState = computeSlideBeatState(tSec - segStart, slideTimelines.getOrNull(slideIdx))
                     val activeCaption = cues.firstOrNull { tSec >= it.startSec && tSec <= it.endSec }?.text
 
                     val needsRedraw = (slideIdx != lastSlideIdx) ||
                         (fadeAlpha != lastFadeAlpha) ||
                         (entryAlpha != lastEntryAlpha) ||
+                        (beatState != lastBeatState) ||
                         (activeCaption != lastCaption)
 
                     if (needsRedraw) {
                         canvas.drawColor(Color.BLACK)
-                        if (entryAlpha >= 255) {
-                            canvas.drawBitmap(getSlideBitmap(slideIdx), 0f, 0f, opaquePaint)
-                        } else if (entryAlpha > 0) {
-                            crossfadePaint.alpha = entryAlpha
-                            canvas.drawBitmap(getSlideBitmap(slideIdx), 0f, 0f, crossfadePaint)
+                        if (entryAlpha > 0) {
+                            NativeSlideRenderer.drawSlide(
+                                canvas = canvas,
+                                slide = slides[slideIdx].copy(slideNumber = slideIdx + 1),
+                                totalSlides = slides.size,
+                                deckTitle = deckTitle,
+                                slideTheme = slideTheme,
+                                beatState = beatState
+                            )
+                            if (entryAlpha < 255) {
+                                // Smooth dark veil fade-in right after opening splash
+                                canvas.drawColor(Color.argb(255 - entryAlpha, 0, 0, 0))
+                            }
                         }
                         if (fadeAlpha > 0 && slideIdx + 1 < slides.size) {
                             crossfadePaint.alpha = fadeAlpha
-                            canvas.drawBitmap(getSlideBitmap(slideIdx + 1), 0f, 0f, crossfadePaint)
+                            canvas.drawBitmap(getIncomingLeadBitmap(slideIdx + 1), 0f, 0f, crossfadePaint)
                         }
                         if (!activeCaption.isNullOrBlank()) {
                             drawCaptionBar(canvas, activeCaption, captionTextPaint, captionBgPaint)
@@ -644,6 +723,7 @@ object MediaCodecVideoAssembler {
                         lastSlideIdx = slideIdx
                         lastFadeAlpha = fadeAlpha
                         lastEntryAlpha = entryAlpha
+                        lastBeatState = beatState
                         lastCaption = activeCaption
                     } else if (frame % (FPS * 2) == 0) {
                         // Refresh texture at every I-frame boundary using zero-alloc texSubImage2D
@@ -661,8 +741,8 @@ object MediaCodecVideoAssembler {
             }
             drainEncoder(true)
         } finally {
-            slideCache.values.forEach { it.recycle() }
-            slideCache.clear()
+            incomingCache.values.forEach { it.recycle() }
+            incomingCache.clear()
             compositeBmp.recycle()
             egl.release()
             runCatching { codec.stop() }

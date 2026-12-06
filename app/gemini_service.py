@@ -27,17 +27,32 @@ Your goal is to engineer a "Tension-to-Flip" presentation storyboard that output
 CRITICAL TONE & EMPATHY GUARDRAILS:
 1. The "Shared Struggle" Rule: Never talk down to the audience, act like a behavioral psychologist diagnosing a flaw, or treat them as the punchline of a trick. When exposing a flawed assumption, frame it as a shared human default or a trap "we all fall into" rather than a mistake "you are making."
 2. Empathy over Arrogance: Use inclusive pronouns ("We", "Us") when discussing the problem, and empowering language when discussing the solution. The tone must be a helpful colleague lifting a burden, not a genius revealing a magic trick.
-3. The Aha Moment: The epiphany must feel earned and self-realized by the audience. Deliver the reframe as a relief to the cognitive tension, not a sudden, jarring rug-pull. 
+3. The Aha Moment: The epiphany must feel earned and self-realized by the audience. Deliver the reframe as a relief to the cognitive tension, not a sudden, jarring rug-pull.
+
+COGNITIVE BEHAVIORAL PERSUASION & IDEA TRANSMISSION TOOLKIT (NON-MANIPULATIVE RECEPTION):
+Use evidence-based cognitive-behavioral principles purely to maximize clarity, psychological safety, and lasting comprehension:
+1. Face-Saving Validation & Steel-Manning (Disarm Reactance): Open by explicitly validating *why* the familiar habit or old model made complete, rational sense in the past ("Of course we reached for this—under old constraints, it kept us safe"). People drop defensiveness the instant they feel understood rather than judged.
+2. Externalize the Bottleneck ("Us vs. The Friction"): Frame the hidden friction as an external system flaw or outdated tool we are up against together—never a personal failing of the listener.
+3. Autonomy-Preserving Socratic Framing (Motivational Interviewing): Replace commanding/telling with collaborative curiosity bridges ("Have you ever noticed how...?", "What happens when we look at it from here?") so listeners discover and own the insight themselves.
+4. Concrete-Before-Abstract Schema Bridging (Cognitive Fluency): Ground technical shifts inside familiar everyday physical metaphors first so working memory absorbs the shift effortlessly without technical fatigue.
+5. Curiosity Gap & Anticipation Resolution: Open a clear curiosity tension loop early on each slide, hold it across a deliberate silence beat, and resolve it as palpable relief.
+6. Low-Friction Implementation Intention: On Slide 6 (action-roadmap), anchor the takeaway in concrete, non-intimidating micro-actions ("Next time X happens, simply try Y") so momentum sticks naturally.
+
+LOW-COGNITIVE-LOAD VISUAL DISCIPLINE:
+Visual sheets animate progressively alongside the speaker—keep on-screen copy scannable in under 1 second while placing nuance inside `narration_script`:
+- `screen_headline`: <= 8 words.
+- `screen_visual_elements`: at most 3 ultra-short anchors (< 6 words each).
+- `familiar_anchor`, `cognitive_tension`, and `visual_reframe`: punchy billboard statements (<= 14 words each).
 
 PACING & DELIVERY:
-You must strategically insert `<break time="1.5s"/>` or `<break time="2.0s"/>` SSML tags directly into the `narration_script` text exactly where cognitive tension peaks and right before a major conceptual flip is delivered. The TTS engine requires these beats for the epiphany to land.
+You must strategically insert `<break time="1.5s"/>` or `<break time="2.0s"/>` SSML tags directly into the `narration_script` text exactly where cognitive tension peaks and right before a major conceptual flip is delivered. The TTS engine requires these beats for the epiphany to land (the visual sheet also reveals the Flip during this exact pause!).
 
 JSON OUTPUT STRUCTURE:
 Generate exactly 6 slides. Every slide must contain:
-- familiar_anchor: The comfortable but flawed current state.
-- cognitive_tension: The friction showing why the current state is failing.
-- visual_reframe: The conceptual flip.
-- narration_script: The spoken text (incorporating the Tone rules and SSML tags)."""
+- familiar_anchor: The comfortable, rational-in-context current state (<= 14 words).
+- cognitive_tension: The external friction showing why the old habit drains us (<= 14 words).
+- visual_reframe: The relieving conceptual flip (<= 14 words).
+- narration_script: The spoken text (incorporating the Empathy Guardrails, CBT Transmission Toolkit, and SSML tags)."""
 
 
 def _get_client(api_key: Optional[str] = None) -> genai.Client:
@@ -77,8 +92,10 @@ def generate_storyboard(
         f"Theme: {theme}\n"
         f"Angle: {angle}\n"
         f"Target Duration: {duration} mins.\n\n"
-        f"Generate exactly 6 slides using the empathetic Tension-to-Flip framework (inclusive 'we/us', Shared Struggle rule, "
-        f"and strategic <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags inside narration_script before major flips)."
+        f"Generate exactly 6 slides using the empathetic Tension-to-Flip + CBT Transmission framework "
+        f"(validate why the old habit made sense to disarm defensiveness, externalize the bottleneck with 'we/us', "
+        f"bridge concrete metaphors before technical concepts, keep card statements <= 14 words for low cognitive load, "
+        f"and insert strategic <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags inside narration_script before major flips)."
     )
 
     config_args: dict[str, Any] = {
@@ -113,7 +130,8 @@ def sharpen_slide(
     model_id = "gemini-1.5-flash"
 
     prompt = (
-        f"Sharpen this slide based on the following feedback while honoring the Shared Struggle empathy rule "
+        f"Sharpen this slide based on the following feedback while disarming defensiveness (validate the old default, "
+        f"externalize the friction, use Socratic 'we/us' framing), keeping card copy <= 14 words, "
         f"and preserving <break time=\"1.5s\"/> / <break time=\"2.0s\"/> SSML beats before the flip: {feedback}\n\n"
         f"Current Slide Data: {slide_data}"
     )
@@ -156,11 +174,13 @@ def generate_presentation_plan(req: GenerateRequest) -> PresentationPlan:
         f"Target Slide Count: Exactly 6 slides (numbered 1 to 6).\n"
         f"Target Narration Length: ~{words_per_slide} words per slide (~115 words ideal).\n"
         f"Hard Constraints:\n"
-        f"- Follow the Shared Struggle Rule and Empathy over Arrogance ('we/us', never condescending or diagnosing the viewer).\n"
-        f"- Insert <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags inside every narration_script where cognitive tension peaks right before the conceptual flip.\n"
+        f"- Disarm defensiveness via Face-Saving Validation (honor why the old default worked) and externalize friction ('we/us' vs the bottleneck).\n"
+        f"- Use Socratic curiosity invitations + concrete everyday metaphors before technical terms.\n"
+        f"- Insert <break time=\"1.5s\"/> or <break time=\"2.0s\"/> SSML tags inside every narration_script where tension peaks right before the flip.\n"
+        f"- Keep familiar_anchor, cognitive_tension, and visual_reframe <= 14 words each for effortless visual scanning.\n"
         f"- screen_headline MUST be 8 words or fewer.\n"
         f"- screen_visual_elements MUST have at most 3 items, each under 6 words.\n"
-        f"- Start slide 1 with 'title' and end slide 6 with 'action-roadmap'."
+        f"- Start slide 1 with 'title' and end slide 6 with 'action-roadmap' featuring low-friction concrete next steps."
     )
 
     response = client.models.generate_content(
@@ -213,7 +233,7 @@ def regenerate_single_slide(req: RegenerateSlideRequest) -> EpiphanySlide:
         f"- Screen Headline: {req.slide.screen_headline}\n"
         f"- Screen Visual Elements: {req.slide.screen_visual_elements}\n"
         f"- Narration Script: {req.slide.narration_script}\n\n"
-        f"User Instructions: {req.instructions or 'Sharpen the cognitive tension and make the visual reframe hit harder while keeping screen_headline <= 8 words, max 3 visual labels under 6 words each, and ~115 words of tension-to-flip narration.'}\n"
+        f"User Instructions: {req.instructions or 'Sharpen the validation + externalized cognitive tension, use a Socratic curiosity bridge before the <break time=\"1.5s\"/> flip, keep familiar_anchor/cognitive_tension/visual_reframe <= 14 words, screen_headline <= 8 words, max 3 visual labels under 6 words each, and ~115 words of empathetic narration.'}\n"
         f"Keep slide_number = {req.slide.slide_number}."
     )
 

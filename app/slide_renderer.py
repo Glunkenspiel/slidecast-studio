@@ -76,8 +76,17 @@ def _esc(text: str) -> str:
     return html.escape(text or "", quote=True)
 
 
+def _concise(text: str, max_words: int = 16) -> str:
+    clean = " ".join((text or "").split())
+    words = clean.split(" ") if clean else []
+    if len(words) <= max_words:
+        return clean
+    trimmed = " ".join(words[:max_words]).rstrip(",;:")
+    return trimmed if trimmed.endswith((".", "!", "?")) else f"{trimmed}…"
+
+
 def _visual_labels(slide: EpiphanySlide) -> list[str]:
-    labels = [el.strip() for el in slide.screen_visual_elements if el and el.strip()][:3]
+    labels = [_concise(el, 6) for el in slide.screen_visual_elements if el and el.strip()][:3]
     return labels or ["Old Habit", "Hidden Friction", "New Leverage"]
 
 
@@ -87,42 +96,42 @@ def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
 
     if layout == "title":
         chips = "".join(
-            f'<div class="title-chip"><span class="chip-dot"></span>{_esc(el)}</div>'
-            for el in labels
+            f'<div class="title-chip beat-detail" style="--d:{idx};"><span class="chip-dot"></span>{_esc(el)}</div>'
+            for idx, el in enumerate(labels)
         )
         return f"""
         <div class="layout-title">
-            <div class="eyebrow">{_esc(slide.title.upper())}</div>
-            <h1 class="hero-title">{_esc(slide.screen_headline)}</h1>
-            <p class="hero-subtitle">{_esc(slide.visual_reframe)}</p>
+            <div class="eyebrow beat-setup">{_esc(slide.title.upper())}</div>
+            <h1 class="hero-title beat-setup">{_esc(_concise(slide.screen_headline, 10))}</h1>
+            <p class="hero-subtitle beat-flip">{_esc(_concise(slide.visual_reframe, 18))}</p>
             <div class="title-chips">{chips}</div>
         </div>
         """
 
     if layout == "before-after-flip":
         flip_pills = "".join(
-            f'<div class="flip-pill"><span class="pill-check">&#10003;</span><span>{_esc(el)}</span></div>'
+            f'<div class="flip-pill beat-detail"><span class="pill-check">&#10003;</span><span>{_esc(el)}</span></div>'
             for el in labels
         )
         return f"""
         <div class="layout-flip">
-            <div class="flip-card old-card">
+            <div class="flip-card old-card beat-setup beat-old">
                 <div class="card-kicker tension-kicker">OLD MENTAL MODEL</div>
-                <p class="card-anchor">{_esc(slide.familiar_anchor)}</p>
-                <div class="tension-callout">
+                <p class="card-anchor">{_esc(_concise(slide.familiar_anchor, 16))}</p>
+                <div class="tension-callout beat-tension">
                     <span class="tension-label">THE HIDDEN TRAP</span>
-                    <p>{_esc(slide.cognitive_tension)}</p>
+                    <p>{_esc(_concise(slide.cognitive_tension, 16))}</p>
                 </div>
             </div>
 
-            <div class="flip-arrow-col">
+            <div class="flip-arrow-col beat-flip-badge">
                 <div class="flip-circle">&#8644;</div>
                 <span class="flip-caption">THE FLIP</span>
             </div>
 
-            <div class="flip-card new-card">
+            <div class="flip-card new-card beat-flip">
                 <div class="card-kicker accent-kicker">NEW MENTAL MODEL</div>
-                <p class="card-reframe">{_esc(slide.visual_reframe)}</p>
+                <p class="card-reframe">{_esc(_concise(slide.visual_reframe, 16))}</p>
                 <div class="flip-pills">{flip_pills}</div>
             </div>
         </div>
@@ -134,37 +143,40 @@ def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
         l2 = _esc(labels[2]) if len(labels) > 2 else "New Operating Regime"
         return f"""
         <div class="layout-radar">
-            <div class="radar-visual">
+            <div class="radar-visual beat-setup">
                 <svg viewBox="0 0 560 440" width="560" height="440" xmlns="http://www.w3.org/2000/svg">
                     <circle cx="280" cy="220" r="190" fill="none" stroke="{t['border']}" stroke-width="2" stroke-dasharray="6 8"/>
-                    <circle cx="280" cy="220" r="130" fill="{t['tension_soft']}" stroke="{t['tension']}" stroke-width="2.5"/>
-                    <circle cx="280" cy="220" r="66" fill="{t['accent_soft']}" stroke="{t['accent']}" stroke-width="3"/>
+                    <g class="radar-tension-ring">
+                        <circle cx="280" cy="220" r="130" fill="{t['tension_soft']}" stroke="{t['tension']}" stroke-width="2.5"/>
+                        <circle cx="375" cy="290" r="11" fill="{t['tension']}"/>
+                    </g>
+                    <g class="radar-flip-core">
+                        <circle cx="280" cy="220" r="66" fill="{t['accent_soft']}" stroke="{t['accent']}" stroke-width="3"/>
+                        <circle cx="280" cy="220" r="12" fill="{t['accent']}"/>
+                    </g>
                     <line x1="90" y1="220" x2="470" y2="220" stroke="{t['border']}" stroke-width="1.5"/>
                     <line x1="280" y1="30" x2="280" y2="410" stroke="{t['border']}" stroke-width="1.5"/>
-                    <!-- Threshold marker dots -->
                     <circle cx="430" cy="140" r="10" fill="{t['muted']}"/>
-                    <circle cx="375" cy="290" r="11" fill="{t['tension']}"/>
-                    <circle cx="280" cy="220" r="12" fill="{t['accent']}"/>
                 </svg>
                 <div class="radar-legend">
-                    <div class="legend-item"><span class="dot muted-dot"></span>{l0}</div>
-                    <div class="legend-item"><span class="dot tension-dot"></span>{l1}</div>
-                    <div class="legend-item"><span class="dot accent-dot"></span>{l2}</div>
+                    <div class="legend-item beat-setup"><span class="dot muted-dot"></span>{l0}</div>
+                    <div class="legend-item beat-tension"><span class="dot tension-dot"></span>{l1}</div>
+                    <div class="legend-item beat-flip"><span class="dot accent-dot"></span>{l2}</div>
                 </div>
             </div>
 
             <div class="radar-insights">
-                <div class="insight-block">
+                <div class="insight-block beat-setup beat-old">
                     <span class="mini-tag">FAMILIAR BASELINE</span>
-                    <p>{_esc(slide.familiar_anchor)}</p>
+                    <p>{_esc(_concise(slide.familiar_anchor, 15))}</p>
                 </div>
-                <div class="insight-block tension-block">
+                <div class="insight-block tension-block beat-tension beat-old">
                     <span class="mini-tag tension-text">WHERE IT BREAKS</span>
-                    <p>{_esc(slide.cognitive_tension)}</p>
+                    <p>{_esc(_concise(slide.cognitive_tension, 15))}</p>
                 </div>
-                <div class="insight-block reframe-block">
+                <div class="insight-block reframe-block beat-flip">
                     <span class="mini-tag accent-text">THE REFRAME</span>
-                    <p>{_esc(slide.visual_reframe)}</p>
+                    <p>{_esc(_concise(slide.visual_reframe, 15))}</p>
                 </div>
             </div>
         </div>
@@ -177,49 +189,49 @@ def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
         return f"""
         <div class="layout-conductor">
             <div class="conductor-stage">
-                <div class="hub-node">
+                <div class="hub-node beat-setup">
                     <span class="hub-kicker">CONDUCTOR</span>
-                    <strong>{_esc(slide.screen_headline)}</strong>
+                    <strong>{_esc(_concise(slide.screen_headline, 10))}</strong>
                 </div>
-                <div class="spoke-lines" aria-hidden="true">
+                <div class="spoke-lines beat-tension" aria-hidden="true">
                     <svg viewBox="0 0 180 340" width="180" height="340" xmlns="http://www.w3.org/2000/svg">
                         <path d="M0 170 C 80 170, 90 56, 180 56" fill="none" stroke="{t['accent']}" stroke-width="3.5"/>
                         <path d="M0 170 L 180 170" fill="none" stroke="{t['accent']}" stroke-width="3.5"/>
                         <path d="M0 170 C 80 170, 90 284, 180 284" fill="none" stroke="{t['accent']}" stroke-width="3.5"/>
                     </svg>
                 </div>
-                <div class="spoke-nodes">
+                <div class="spoke-nodes beat-tension">
                     <div class="spoke-card"><span class="spoke-idx">01</span><span>{_esc(nodes[0])}</span></div>
                     <div class="spoke-card"><span class="spoke-idx">02</span><span>{_esc(nodes[1])}</span></div>
                     <div class="spoke-card"><span class="spoke-idx">03</span><span>{_esc(nodes[2])}</span></div>
                 </div>
             </div>
-            <div class="reframe-banner">
+            <div class="reframe-banner beat-flip">
                 <span class="banner-kicker">MENTAL MODEL SHIFT</span>
-                <p>{_esc(slide.visual_reframe)}</p>
+                <p>{_esc(_concise(slide.visual_reframe, 18))}</p>
             </div>
         </div>
         """
 
     if layout == "value-inversion":
         pills = "".join(
-            f'<div class="inv-pill"><span class="inv-num">0{i}</span><span>{_esc(el)}</span></div>'
+            f'<div class="inv-pill beat-flip"><span class="inv-num">0{i}</span><span>{_esc(el)}</span></div>'
             for i, el in enumerate(labels, start=1)
         )
         return f"""
         <div class="layout-inversion">
             <div class="inv-bars">
-                <div class="inv-row">
+                <div class="inv-row beat-tension beat-old">
                     <div class="inv-meta">
                         <span class="mini-tag tension-text">COLLAPSING COST / OLD BOTTLENECK</span>
-                        <p>{_esc(slide.cognitive_tension)}</p>
+                        <p>{_esc(_concise(slide.cognitive_tension, 16))}</p>
                     </div>
                     <div class="bar-track"><div class="bar-fill old-bar"></div></div>
                 </div>
-                <div class="inv-row">
+                <div class="inv-row beat-flip">
                     <div class="inv-meta">
                         <span class="mini-tag accent-text">NEW SCARCITY / COMPOUNDING LEVERAGE</span>
-                        <p>{_esc(slide.visual_reframe)}</p>
+                        <p>{_esc(_concise(slide.visual_reframe, 16))}</p>
                     </div>
                     <div class="bar-track"><div class="bar-fill new-bar"></div></div>
                 </div>
@@ -232,10 +244,11 @@ def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
     steps = labels[:3]
     cards = []
     for idx, el in enumerate(steps, start=1):
-        arrow = '<div class="road-arrow">&#8594;</div>' if idx < len(steps) else ""
+        arrow = '<div class="road-arrow beat-flip">&#8594;</div>' if idx < len(steps) else ""
+        step_cls = "beat-setup" if idx == 1 else ("beat-tension" if idx == 2 else "beat-flip")
         cards.append(
             f"""
-            <div class="road-card">
+            <div class="road-card {step_cls}">
                 <div class="road-num">0{idx}</div>
                 <div class="road-label">{_esc(el)}</div>
             </div>
@@ -244,9 +257,9 @@ def _render_layout_body(slide: EpiphanySlide, t: dict[str, str]) -> str:
         )
     return f"""
     <div class="layout-roadmap">
-        <div class="reframe-banner">
+        <div class="reframe-banner beat-setup">
             <span class="banner-kicker">THE NEW PLAYBOOK</span>
-            <p>{_esc(slide.visual_reframe)}</p>
+            <p>{_esc(_concise(slide.visual_reframe, 18))}</p>
         </div>
         <div class="road-track">{"".join(cards)}</div>
     </div>
@@ -258,11 +271,13 @@ def render_slide_html(
     deck_title: str = "Presentation",
     total_slides: int = 1,
     slide_theme: str = "obsidian",
+    beat: str = "flip",
 ) -> str:
     """Return a self-contained 1920x1080 HTML document for the given EpiphanySlide."""
     t = THEMES.get(slide_theme, THEMES["obsidian"])
     body_html = _render_layout_body(slide, t)
     is_title = slide.layout_type == "title"
+    safe_beat = beat if beat in ("setup", "tension", "flip") else "flip"
 
     header_html = (
         ""
@@ -785,9 +800,48 @@ def render_slide_html(
     width: {progress_pct}%;
     background: {t['accent']};
   }}
+  /* Dynamic Progressive Beat States (reduced cognitive load + anticipation) */
+  body[data-beat="setup"] .beat-tension,
+  body[data-beat="setup"] .beat-flip,
+  body[data-beat="setup"] .beat-detail,
+  body[data-beat="setup"] .radar-tension-ring,
+  body[data-beat="setup"] .radar-flip-core {{
+    opacity: 0;
+  }}
+  body[data-beat="setup"] .beat-flip-badge {{
+    opacity: 0.25;
+  }}
+  body[data-beat="setup"] .new-card.beat-flip,
+  body[data-beat="setup"] .insight-block.beat-flip,
+  body[data-beat="setup"] .reframe-banner.beat-flip,
+  body[data-beat="setup"] .inv-row.beat-flip {{
+    opacity: 0.22;
+    border-style: dashed;
+  }}
+  body[data-beat="tension"] .beat-flip,
+  body[data-beat="tension"] .beat-detail,
+  body[data-beat="tension"] .radar-flip-core {{
+    opacity: 0;
+  }}
+  body[data-beat="tension"] .beat-flip-badge {{
+    opacity: 0.35;
+  }}
+  body[data-beat="tension"] .new-card.beat-flip,
+  body[data-beat="tension"] .insight-block.beat-flip,
+  body[data-beat="tension"] .reframe-banner.beat-flip,
+  body[data-beat="tension"] .inv-row.beat-flip {{
+    opacity: 0.28;
+    border-style: dashed;
+  }}
+  body[data-beat="tension"] .old-bar {{
+    width: 38%;
+  }}
+  body[data-beat="flip"] .beat-old {{
+    opacity: 0.56;
+  }}
 </style>
 </head>
-<body>
+<body data-beat="{safe_beat}">
   <div class="canvas">
     {header_html}
     <main class="slide-main">
@@ -839,6 +893,7 @@ async def render_slides_to_pngs(
                     deck_title=deck_title,
                     total_slides=total,
                     slide_theme=slide_theme,
+                    beat="flip",
                 )
                 await page.set_content(html_doc, wait_until="load")
                 png_path = output_dir / f"slide_{idx:03d}.png"
@@ -850,3 +905,61 @@ async def render_slides_to_pngs(
             await browser.close()
 
     return png_paths
+
+
+async def render_slide_beats_to_pngs(
+    slides: list[EpiphanySlide],
+    deck_title: str,
+    output_dir: Path,
+    slide_theme: str = "obsidian",
+    on_slide_done: Optional[Callable[[int, int], None]] = None,
+) -> list[tuple[Path, Path, Path]]:
+    """Render 3 progressive beat stills (setup, tension, flip) per slide for dynamic audio-synced video assembly."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    beat_sets: list[tuple[Path, Path, Path]] = []
+    total = len(slides)
+
+    async with async_playwright() as p:
+        try:
+            browser = await p.chromium.launch(headless=True)
+        except Exception:
+            chrome_path = shutil.which("google-chrome") or shutil.which("chromium")
+            if not chrome_path:
+                raise
+            browser = await p.chromium.launch(headless=True, executable_path=chrome_path)
+
+        try:
+            context = await browser.new_context(
+                viewport={"width": 1920, "height": 1080},
+                device_scale_factor=1,
+            )
+            page = await context.new_page()
+
+            for idx, slide in enumerate(slides, start=1):
+                html_doc = render_slide_html(
+                    slide=slide,
+                    deck_title=deck_title,
+                    total_slides=total,
+                    slide_theme=slide_theme,
+                    beat="setup",
+                )
+                await page.set_content(html_doc, wait_until="load")
+
+                p_setup = output_dir / f"slide_{idx:03d}_b1_setup.png"
+                await page.screenshot(path=str(p_setup), type="png")
+
+                await page.evaluate("document.body.setAttribute('data-beat', 'tension')")
+                p_tension = output_dir / f"slide_{idx:03d}_b2_tension.png"
+                await page.screenshot(path=str(p_tension), type="png")
+
+                await page.evaluate("document.body.setAttribute('data-beat', 'flip')")
+                p_flip = output_dir / f"slide_{idx:03d}_b3_flip.png"
+                await page.screenshot(path=str(p_flip), type="png")
+
+                beat_sets.append((p_setup, p_tension, p_flip))
+                if on_slide_done:
+                    on_slide_done(idx, total)
+        finally:
+            await browser.close()
+
+    return beat_sets

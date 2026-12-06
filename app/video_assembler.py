@@ -9,8 +9,10 @@ from typing import Callable, Optional
 from app.tts_service import SlideAudioResult, probe_audio_duration, write_combined_srt
 
 
-PADDING_TAIL_SEC = 0.55
+PADDING_TAIL_SEC = 1.45
 POST_SPLASH_PAUSE_SEC = 1.0
+SLIDE_LEAD_IN_SEC = 0.65
+BEAT_FADE_SEC = 0.35
 
 
 async def _run_ffmpeg(args: list[str], cwd: Path) -> None:
@@ -36,14 +38,15 @@ async def assemble_video(
     audio_results: list[SlideAudioResult],
     work_dir: Path,
     output_mp4: Path,
-    burn_captions: bool = True,
+    burn_captions: bool = False,
     crossfade_seconds: float = 0.45,
     intro_mp4: Optional[Path] = None,
     bgm_path: Optional[Path] = None,
     bgm_volume: float = 0.16,
     on_status: Optional[Callable[[str], None]] = None,
+    slide_beat_pngs: Optional[list[tuple[Path, Path, Path]]] = None,
 ) -> Path:
-    """Assemble PNG slides, MP3 narration clips, crossfades, burned-in captions, optional intro, and optional background MP3 with end fade-out."""
+    """Assemble progressive beat PNGs (or static PNGs), narration with SSML breaks, lead-in/end lull, captions & BGM."""
     if not slide_pngs or len(slide_pngs) != len(audio_results):
         raise ValueError("slide_pngs and audio_results must be non-empty and equal length.")
 
@@ -51,16 +54,16 @@ async def assemble_video(
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     num_slides = len(slide_pngs)
-    fade = min(crossfade_seconds, PADDING_TAIL_SEC - 0.05) if num_slides > 1 else 0.0
+    fade = min(crossfade_seconds, 0.55) if num_slides > 1 else 0.0
     fade = max(0.0, fade)
     has_intro = bool(intro_mp4 and intro_mp4.exists())
-    post_splash_pause = POST_SPLASH_PAUSE_SEC if has_intro else 0.0
 
-    # 1. Build padded audio segments and calculate exact timeline offsets
+    # 1. Build padded audio segments (per-slide lead-in + spoken beats + 1.45s End Lull)
     if on_status:
         on_status("Normalizing and concatenating narration audio tracks...")
 
     seg_durs: list[float] = []
+    pre_rolls: list[float] = []
     start_offsets: list[float] = []
     caption_offsets: list[float] = []
     cursor = 0.0
@@ -68,7 +71,8 @@ async def assemble_video(
     audio_inputs: list[str] = []
     audio_filters: list[str] = []
     for idx, res in enumerate(audio_results):
-        pre_roll = post_splash_pause if idx == 0 else 0.0
+        pre_roll = POST_SPLASH_PAUSE_SEC if (has_intro and idx == 0) else SLIDE_LEAD_IN_SEC
+        pre_rolls.append(pre_roll)
         start_offsets.append(cursor)
         caption_offsets.append(cursor + pre_roll)
         seg_dur = pre_roll + res.duration_sec + PADDING_TAIL_SEC
@@ -108,43 +112,76 @@ async def assemble_video(
     if burn_captions:
         write_combined_srt(audio_results, caption_offsets, srt_path)
 
-    # 3. Assemble slides video with xfade transitions + optional burned-in subtitles
+    # 3. Build progressive dynamic beat timeline across all slides
     if on_status:
-        on_status("Encoding 1080p H.264 slides with crossfades and captions...")
+        on_status("Encoding 1080p dynamic beat-synced slides with crossfades...")
+
+    # Each entry: (png_path, effective_duration_on_timeline, xfade_from_prev_duration)
+    visual_clips: list[tuple[Path, float, float]] = []
+    use_beats = bool(slide_beat_pngs and len(slide_beat_pngs) == num_slides)
+    for idx in range(num_slides):
+        seg_dur = seg_durs[idx]
+        pre_roll = pre_rolls[idx]
+        res = audio_results[idx]
+        outer_fade = fade if idx > 0 else 0.0
+
+        if use_beats and slide_beat_pngs is not None:
+            p_setup, p_tension, p_flip = slide_beat_pngs[idx]
+            speech_dur = res.duration_sec
+            break_start = res.break_offsets[0][0] if res.break_offsets else (speech_dur * 0.48)
+            t_tension = pre_roll + min(0.85, speech_dur * 0.22)
+            t_flip = max(t_tension + 0.55, min(pre_roll + speech_dur - 0.45, pre_roll + break_start + 0.15))
+
+            d1 = max(0.50, t_tension)
+            d2 = max(0.50, t_flip - d1)
+            d3 = max(0.60, seg_dur - d1 - d2)
+            # Re-normalize d3 so d1 + d2 + d3 equals seg_dur closely
+            if d1 + d2 + d3 > seg_dur + 0.01:
+                scale = seg_dur / (d1 + d2 + d3)
+                d1, d2, d3 = d1 * scale, d2 * scale, d3 * scale
+
+            b_fade_12 = min(BEAT_FADE_SEC, max(0.0, d1 - 0.1), max(0.0, d2 - 0.1))
+            b_fade_23 = min(BEAT_FADE_SEC, max(0.0, d2 - 0.1), max(0.0, d3 - 0.1))
+            visual_clips.append((p_setup, d1, outer_fade))
+            visual_clips.append((p_tension, d2, b_fade_12))
+            visual_clips.append((p_flip, d3, b_fade_23))
+        else:
+            visual_clips.append((slide_pngs[idx], seg_dur, outer_fade))
 
     video_inputs: list[str] = []
     video_filters: list[str] = []
 
-    entry_fade = min(0.35, fade) if (has_intro and fade > 0.0) else 0.0
-    for idx, png in enumerate(slide_pngs):
-        clip_dur = seg_durs[idx] if (idx == 0 or fade <= 0.0) else (seg_durs[idx] + fade)
+    entry_fade = min(0.35, crossfade_seconds) if (has_intro and crossfade_seconds > 0.0) else 0.0
+    for c_idx, (png_path, step_dur, xf_dur) in enumerate(visual_clips):
+        clip_dur = step_dur if (c_idx == 0 or xf_dur <= 0.0) else (step_dur + xf_dur)
         video_inputs.extend(
-            ["-loop", "1", "-framerate", "30", "-t", f"{clip_dur:.4f}", "-i", str(png.resolve())]
+            ["-loop", "1", "-framerate", "30", "-t", f"{clip_dur:.4f}", "-i", str(png_path.resolve())]
         )
-        entry_filter = f",fade=t=in:st=0:d={entry_fade:.4f}" if (idx == 0 and entry_fade > 0.0) else ""
+        entry_filter = f",fade=t=in:st=0:d={entry_fade:.4f}" if (c_idx == 0 and entry_fade > 0.0) else ""
         video_filters.append(
-            f"[{idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
-            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{entry_filter}[v{idx}]"
+            f"[{c_idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
+            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{entry_filter}[v{c_idx}]"
         )
 
-    if num_slides == 1:
+    if len(visual_clips) == 1:
         last_v = "v0"
-    elif fade > 0.0:
-        prev = "v0"
-        accumulated = seg_durs[0]
-        for idx in range(1, num_slides):
-            offset = max(0.0, accumulated - fade)
-            nxt = f"xf{idx}"
-            video_filters.append(
-                f"[{prev}][v{idx}]xfade=transition=fade:duration={fade:.4f}:offset={offset:.4f}[{nxt}]"
-            )
-            prev = nxt
-            accumulated += seg_durs[idx]
-        last_v = prev
     else:
-        v_concat = "".join(f"[v{i}]" for i in range(num_slides))
-        video_filters.append(f"{v_concat}concat=n={num_slides}:v=1:a=0[vcat]")
-        last_v = "vcat"
+        prev = "v0"
+        accumulated = visual_clips[0][1]
+        for c_idx in range(1, len(visual_clips)):
+            step_dur = visual_clips[c_idx][1]
+            xf_dur = visual_clips[c_idx][2]
+            nxt = f"xf{c_idx}"
+            if xf_dur > 0.01:
+                offset = max(0.0, accumulated - xf_dur)
+                video_filters.append(
+                    f"[{prev}][v{c_idx}]xfade=transition=fade:duration={xf_dur:.4f}:offset={offset:.4f}[{nxt}]"
+                )
+            else:
+                video_filters.append(f"[{prev}][v{c_idx}]concat=n=2:v=1:a=0[{nxt}]")
+            prev = nxt
+            accumulated += step_dur
+        last_v = prev
 
     if burn_captions and srt_path.exists() and srt_path.stat().st_size > 0:
         style = (
@@ -162,7 +199,7 @@ async def assemble_video(
         video_filters.append(f"[{last_v}]subtitles='captions.srt':force_style='{style}'[vfinal]")
         last_v = "vfinal"
 
-    audio_input_idx = num_slides
+    audio_input_idx = len(visual_clips)
     video_inputs.extend(["-i", str(combined_audio.resolve())])
 
     has_bgm = bool(bgm_path and bgm_path.exists() and bgm_volume > 0.001)

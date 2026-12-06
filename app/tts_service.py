@@ -8,7 +8,7 @@ import asyncio
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -102,6 +102,7 @@ class SlideAudioResult:
     audio_path: Path
     duration_sec: float
     cues: list[CaptionCue]
+    break_offsets: list[tuple[float, float]] = field(default_factory=list)
 
 
 def probe_audio_duration(audio_path: Path) -> float:
@@ -248,33 +249,35 @@ async def _generate_premium_audio(
     return str(res.audio_path)
 
 
-async def generate_audio(
+async def _synthesize_audio_beats(
     text: str,
     output_path: str,
     use_premium_voice: bool = False,
     voice: str = DEFAULT_DRAFT_VOICE,
-) -> str:
-    """
-    Routes TTS generation based on available budget/premium flag.
-    Honors SSML <break time="1.5s"/> / <break time="2.0s"/> tags by inserting exact
-    silence beats between synthesized phrases so every TTS engine delivers the pause.
-    """
+) -> tuple[str, list[tuple[float, float]], list[CaptionCue]]:
+    """Synthesize TTS audio honoring SSML <break time="..."/> beats and returning break intervals + cues."""
     segments = _split_ssml_beats(text)
     if len(segments) == 1 and segments[0][1] <= 0.0:
         cleaned = segments[0][0]
         if use_premium_voice and os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
             try:
-                return await _generate_premium_audio(cleaned, output_path, voice=voice)
+                await _generate_premium_audio(cleaned, output_path, voice=voice)
             except Exception:
-                return await _generate_edge_tts_audio(cleaned, output_path, voice=DEFAULT_DRAFT_VOICE)
-        return await _generate_edge_tts_audio(cleaned, output_path, voice=voice)
+                await _generate_edge_tts_audio(cleaned, output_path, voice=DEFAULT_DRAFT_VOICE)
+        else:
+            await _generate_edge_tts_audio(cleaned, output_path, voice=voice)
+        out_file = Path(output_path)
+        dur = probe_audio_duration(out_file) if out_file.exists() else 0.5
+        return output_path, [], _fallback_proportional_cues(cleaned, dur)
 
-    # Multi-segment with SSML <break time="..."/> dramatic beats
     out_p = Path(output_path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     part_files: list[Path] = []
     concat_inputs: list[str] = []
     filter_parts: list[str] = []
+    break_offsets: list[tuple[float, float]] = []
+    cues: list[CaptionCue] = []
+    cursor = 0.0
 
     try:
         for i, (seg_text, pause_sec) in enumerate(segments):
@@ -288,11 +291,19 @@ async def generate_audio(
             else:
                 await _generate_edge_tts_audio(seg_text, str(part_mp3), voice=voice)
 
-            seg_dur = probe_audio_duration(part_mp3)
+            seg_dur = probe_audio_duration(part_mp3) if part_mp3.exists() else 0.5
+            for cue in _fallback_proportional_cues(seg_text, seg_dur):
+                cues.append(CaptionCue(cursor + cue.start_sec, cursor + cue.end_sec, cue.text))
+            cursor += seg_dur
+
             whole_dur = seg_dur + pause_sec
             concat_inputs.extend(["-i", str(part_mp3.resolve())])
             pad_clause = f",apad=whole_dur={whole_dur:.4f}" if pause_sec > 0.01 else ""
             filter_parts.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo{pad_clause}[p{i}]")
+
+            if pause_sec > 0.02:
+                break_offsets.append((cursor, cursor + pause_sec))
+                cursor += pause_sec
 
         concat_str = "".join(f"[p{i}]" for i in range(len(segments)))
         filter_parts.append(f"{concat_str}concat=n={len(segments)}:v=0:a=1[out]")
@@ -314,7 +325,27 @@ async def generate_audio(
         for pf in part_files:
             pf.unlink(missing_ok=True)
 
-    return str(out_p)
+    return str(out_p), break_offsets, cues
+
+
+async def generate_audio(
+    text: str,
+    output_path: str,
+    use_premium_voice: bool = False,
+    voice: str = DEFAULT_DRAFT_VOICE,
+) -> str:
+    """
+    Routes TTS generation based on available budget/premium flag.
+    Honors SSML <break time="1.5s"/> / <break time="2.0s"/> tags by inserting exact
+    silence beats between synthesized phrases so every TTS engine delivers the pause.
+    """
+    out_str, _, _ = await _synthesize_audio_beats(
+        text=text,
+        output_path=output_path,
+        use_premium_voice=use_premium_voice,
+        voice=voice,
+    )
+    return out_str
 
 
 def synthesize_with_gcp_tts(text: str, voice: str, output_mp3: Path) -> SlideAudioResult:
@@ -370,11 +401,11 @@ async def synthesize_slide_audio(
     """
     Main slide audio generation entrypoint: defaults to free edge-tts CLI subprocess
     ('en-US-ChristopherNeural') for drafting/dogfooding, honors SSML <break time="..."/> beats,
-    and strips XML tags from caption cues.
+    records exact break timestamps for dynamic visual flips, and strips XML tags from caption cues.
     """
     wants_premium = use_premium_voice or (provider == "gcp")
 
-    await generate_audio(
+    _, break_offsets, beat_cues = await _synthesize_audio_beats(
         text=text or "",
         output_path=str(output_mp3),
         use_premium_voice=wants_premium,
@@ -382,8 +413,13 @@ async def synthesize_slide_audio(
     )
 
     duration = probe_audio_duration(output_mp3)
-    cues = _fallback_proportional_cues(_strip_ssml(text), duration)
-    return SlideAudioResult(audio_path=output_mp3, duration_sec=duration, cues=cues)
+    cues = beat_cues or _fallback_proportional_cues(_strip_ssml(text), duration)
+    return SlideAudioResult(
+        audio_path=output_mp3,
+        duration_sec=duration,
+        cues=cues,
+        break_offsets=break_offsets,
+    )
 
 
 def format_srt_timestamp(seconds: float) -> str:

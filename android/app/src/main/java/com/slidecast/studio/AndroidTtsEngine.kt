@@ -26,7 +26,8 @@ data class SynthesizedAudio(
     val channels: Int,
     val pcmBytes: ByteArray,
     val durationSec: Double,
-    val cues: List<CaptionCue>
+    val cues: List<CaptionCue>,
+    val breakOffsetsSec: List<Pair<Double, Double>> = emptyList()
 )
 
 class AndroidTtsEngine(context: Context) {
@@ -108,6 +109,7 @@ class AndroidTtsEngine(context: Context) {
                 val targetCh = segResults.first().first.channels
                 val combinedPcm = java.io.ByteArrayOutputStream()
                 val cues = mutableListOf<CaptionCue>()
+                val breakOffsets = mutableListOf<Pair<Double, Double>>()
                 var cursorSec = 0.0
 
                 for ((res, pauseSec) in segResults) {
@@ -125,6 +127,7 @@ class AndroidTtsEngine(context: Context) {
                     if (pauseSec > 0.02) {
                         val silenceBytes = ((pauseSec * targetRate).toInt() * targetCh * 2).coerceAtLeast(0)
                         combinedPcm.write(ByteArray(silenceBytes))
+                        breakOffsets.add(cursorSec to (cursorSec + pauseSec))
                         cursorSec += pauseSec
                     }
                 }
@@ -138,7 +141,8 @@ class AndroidTtsEngine(context: Context) {
                     channels = targetCh,
                     pcmBytes = finalPcm,
                     durationSec = totalDur,
-                    cues = cues
+                    cues = cues,
+                    breakOffsetsSec = breakOffsets
                 )
             } finally {
                 tempFiles.forEach { it.delete() }

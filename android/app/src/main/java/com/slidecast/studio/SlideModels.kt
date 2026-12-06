@@ -139,97 +139,97 @@ data class PresentationPlan(
         }
 
         val SAMPLE_DECK = PresentationPlan(
-            deckTitle = "The AI Conveyor Belt: Moving from Manual Craftwork to Autonomous Orchestration",
+            deckTitle = "Conveyor Belt: Translating Raw Ideas into Shared Understanding",
             slides = listOf(
                 EpiphanySlide(
                     slideNumber = 1,
-                    title = "The Meta-Hook",
+                    title = "The Meta-Demonstration",
                     layoutType = "title",
-                    familiarAnchor = "Viewers assume polished executive videos require days of manual slide design, scriptwriting, and timeline editing.",
-                    cognitiveTension = "Hand-assembling every deliverable treats human experts like manual laborers instead of decision-makers.",
-                    visualReframe = "You are watching the output of an autonomous AI conveyor belt right now.",
-                    screenHeadline = "Stop Hand-Building. Start Running the Belt.",
+                    familiarAnchor = "We assume a good idea will naturally speak for itself.",
+                    cognitiveTension = "Without a shared starting point, our best ideas get lost in translation.",
+                    visualReframe = "From broadcasting raw messages to building a shared understanding.",
+                    screenHeadline = "From Raw Thought to Shared Understanding",
                     screenVisualElements = listOf(
-                        "Zero manual slide layout",
-                        "Zero timeline dragging",
-                        "Built live on this pipeline"
+                        "Input: A rough concept",
+                        "Translation: Finding common ground",
+                        "Output: Shared clarity"
                     ),
-                    narrationScript = "Take a close look at the video you are watching right now. Normally, a five-minute presentation with custom visuals, structured pacing, and synchronized narration takes days of tedious assembly in slide decks and video editors. You write a draft, format boxes, record audio, and drag clips onto a timeline. That manual grind feels like real work, so we rarely question it. Here is the twist: nobody hand-built these slides, recorded this voice, or stitched this video together. A single theme was dropped onto an AI conveyor belt, and specialized digital stations built the entire presentation automatically. Today, let’s pull back the curtain on how this conveyor belt works—and how it changes your role forever."
+                    narrationScript = "We've all been there. We share a concept we're incredibly excited about, but the conversation just stalls. It makes complete sense that we do this—we're so steeped in the context that we assume a good idea will naturally speak for itself. But it's not because the idea is bad, or the audience isn't paying attention. It's the translation gap. Everyone brings their own unique lens, and pushing facts across the table just creates friction. Have you ever noticed how the hardest part isn't having the idea, but aligning on the starting line? <break time='1.5s'/> To truly connect, we have to turn our presentation into a bridge."
                 ),
                 EpiphanySlide(
                     slideNumber = 2,
-                    title = "The Trap of Digital Craftwork",
+                    title = "The Data Trap",
                     layoutType = "before-after-flip",
-                    familiarAnchor = "Knowledge workers pride themselves on crafting every report, deck, and email from a blank page.",
-                    cognitiveTension = "Spending eighty percent of your week on formatting and assembly starves you of time for actual strategic judgment.",
-                    visualReframe = "19th-Century Artisan vs. Modern Industrial Line",
-                    screenHeadline = "Escape the Digital Artisan Trap",
+                    familiarAnchor = "When seeking buy-in, our logical first instinct is to share every single detail.",
+                    cognitiveTension = "This flood of disconnected information accidentally overwhelms people and creates distance.",
+                    visualReframe = "We shift from pushing data to inviting them into the story.",
+                    screenHeadline = "Stop Pushing Data, Start Building Bridges",
                     screenVisualElements = listOf(
-                        "80% wasted on manual assembly",
-                        "Blank pages bottleneck human insight",
-                        "Flip: Automate assembly, keep judgment"
+                        "Data dumps create distance",
+                        "Alignment needs a shared lens",
+                        "Invite them into the story"
                     ),
-                    narrationScript = "Most knowledge workers still operate like nineteenth-century artisans. Every time a new project lands on your desk, you open a blank screen and hand-carve the deliverable from scratch. Even if you use a chatbot to brainstorm a few bullet points, you still spend eighty percent of your energy copying, pasting, formatting, and stitching pieces together. That feels productive because your hands stay busy, yet it is a massive hidden bottleneck. When you spend all day assembling raw materials, you have zero bandwidth left for high-level strategy. The moment you separate thinking from assembly, everything flips. Humans shouldn't be hammering bolts; humans should decide what the factory builds."
+                    narrationScript = "When we're deeply passionate about a project, our very rational first instinct is to show our work. We put all our data on the table because, historically, thoroughness kept us safe. We hope everyone instantly sees the same exciting picture we do. But think about what happens when someone hands you a massive spreadsheet you didn't ask for. It feels like a chore, right? The friction isn't your team's inability to grasp the numbers; it's the sheer cognitive load of unstructured data draining their energy before they even start. <break time='1.5s'/> Real alignment doesn't come from proving we are right; it comes from inviting them into a shared narrative."
                 ),
                 EpiphanySlide(
                     slideNumber = 3,
-                    title = "What a Conveyor Belt Actually Is",
+                    title = "Decoding the Audience",
                     layoutType = "conductor-network",
-                    familiarAnchor = "People treat AI like a single chat window where they beg one assistant to do everything at once.",
-                    cognitiveTension = "Monolithic prompts break down on complex workflows, forcing humans back into manual glue work between tools.",
-                    visualReframe = "Single Chatbot vs. Deterministic Multi-Station Pipeline",
-                    screenHeadline = "One Prompt. Four Autonomous Stations.",
+                    familiarAnchor = "We naturally pour our energy into perfecting exactly what we want to say.",
+                    cognitiveTension = "A one-way pitch ignores the valuable context and valid hesitations of our partners.",
+                    visualReframe = "From polishing the perfect pitch to deeply understanding their starting perspective.",
+                    screenHeadline = "Start Where They Are Standing",
                     screenVisualElements = listOf(
-                        "Station 1: Structured Storyboard",
-                        "Station 2: Visual & Voice Synthesis",
-                        "Station 3: Automated Video Assembly"
+                        "Listen to the hesitations",
+                        "Acknowledge the friction",
+                        "Build a shared vision"
                     ),
-                    narrationScript = "When most people hear AI, they picture a single chat box where you type a prompt and hope for magic. That approach collapses the moment a task requires multiple steps, forcing you right back into manual glue work. An AI conveyor belt works completely differently. Instead of one generalist bot, it connects specialized stations in a deterministic pipeline. For this exact video, Station One converted raw ideas into a strict data schema. Station Two rendered high-contrast visuals and synthesized natural narration. Station Three measured the audio length and welded the final video together automatically. Data flows smoothly from station to station without a single copy-paste."
+                    narrationScript = "We spend so much time alone with our ideas, perfecting the exact sequence of what we want to say. And of course we do—we want to be precise. But this hyper-focus on our own script accidentally turns us into a radio station broadcasting into the void. We miss the subtle signals coming back. Have you ever pitched a brilliant solution, only to realize the room was quietly worrying about a completely different problem? The bottleneck is our rigid attachment to the script. What if we paused our pitch? <break time='2.0s'/> When we start where they are standing, their friction becomes the exact fuel we need to connect."
                 ),
                 EpiphanySlide(
                     slideNumber = 4,
-                    title = "Decision Deferral on the Line",
-                    layoutType = "threshold-radar",
-                    familiarAnchor = "Managers and creators feel responsible for inspecting and approving every tiny detail of a deliverable.",
-                    cognitiveTension = "Micro-managing low-risk formatting and pacing decisions slows execution to a crawl without improving quality.",
-                    visualReframe = "Micromanaging Every Bolt vs. High-Leverage Quality Gates",
-                    screenHeadline = "Defer Routine Rules. Guard the Gates.",
+                    title = "The Concrete Bridge",
+                    layoutType = "value-inversion",
+                    familiarAnchor = "We often use abstract professional language to signal our expertise and competence.",
+                    cognitiveTension = "Abstract jargon forces their brains to burn energy just translating the words.",
+                    visualReframe = "Anchor complex ideas inside everyday physical metaphors to grant instant clarity.",
+                    screenHeadline = "Concrete Metaphors Unlock Instant Understanding",
                     screenVisualElements = listOf(
-                        "Defer: Pacing, layout, audio sync",
-                        "Audit: Strategic framing and truth",
-                        "Intervene only at quality gates"
+                        "Drop the abstract jargon",
+                        "Use physical anchors",
+                        "Create cognitive fluency"
                     ),
-                    narrationScript = "You would never stand on a modern automotive assembly line inspecting every single screw by hand—you would halt the entire factory. Yet in office work, we micromanage every font size, transition timing, and routine approval. A conveyor belt runs on decision deferral. Low-risk, repeatable execution rules—like matching slide duration to voiceover pacing—are deferred entirely to the pipeline. Human attention is reserved strictly for high-leverage quality gates. Before this video rendered, a human reviewed the storyboard cards, sharpened the core metaphors, and clicked approve. You stop being a traffic cop waving every car through and become the air-traffic controller watching only for collisions."
+                    narrationScript = "As professionals, we are trained to use sophisticated, abstract language. It's how we've always proven our competence and expertise in meetings. But here is the hidden trap we all fall into: abstract concepts force the listener's brain to work in overdrive. They are burning mental calories just trying to decode what we mean, leaving zero energy to actually agree with us. It's like handing someone a map written in a language they don't speak. What happens if we bypass that entirely? <break time='1.5s'/> By anchoring our complex ideas into simple, everyday physical metaphors, we make the idea feel instantly familiar before it's even fully explained."
                 ),
                 EpiphanySlide(
                     slideNumber = 5,
-                    title = "From Assembler to Line Architect",
-                    layoutType = "value-inversion",
-                    familiarAnchor = "Career value has long been measured by how fast an individual can personally produce deliverables.",
-                    cognitiveTension = "When automated pipelines produce finished work in minutes, raw execution speed drops to zero marginal value.",
-                    visualReframe = "Factory Line Worker vs. Industrial Line Architect",
-                    screenHeadline = "Your New Title: Line Architect",
+                    title = "The Tension Loop",
+                    layoutType = "threshold-radar",
+                    familiarAnchor = "We typically rush to the solution because we want to be helpful immediately.",
+                    cognitiveTension = "Giving the answer before they feel the problem makes the solution seem irrelevant.",
+                    visualReframe = "Hold the silence, let the curiosity gap build, then deliver the relief.",
+                    screenHeadline = "Let Them Feel the Problem First",
                     screenVisualElements = listOf(
-                        "Declining: Manual formatting & drafting",
-                        "Rising: Schema & guardrail design",
-                        "Design the system once, run forever"
+                        "Hold the silence",
+                        "Build the curiosity gap",
+                        "Deliver the relief"
                     ),
-                    narrationScript = "As conveyor belts take over repetitive cognitive assembly, the value of human skills inverts overnight. Being the fastest slide builder or quickest copy-paster no longer gives you an edge when an automated pipeline finishes the job in seconds. What becomes priceless is system design. You shift from being a worker standing on the line to the industrial architect who designs the line itself. Your job is to define the structured schemas, set the ethical and quality guardrails, and spot edge cases before they scale. You design the conveyor belt once, refine its rules, and let it multiply your output indefinitely."
+                    narrationScript = "Because we want to be helpful, our default mode is to rush straight to the punchline. We spot the fix and immediately hand it over. It's a generous instinct! But handing someone a solution before they've truly felt the weight of the problem is like giving them medicine when they don't think they're sick. They just push it away. The bottleneck is our own discomfort with silence and unresolved tension. Have you noticed how we tend to fill quiet moments with more talking? <break time='2.0s'/> If we simply hold the gap, the audience will actively lean in and pull the answer from us."
                 ),
                 EpiphanySlide(
                     slideNumber = 6,
-                    title = "Your Next Move",
+                    title = "The Shared Reality",
                     layoutType = "action-roadmap",
-                    familiarAnchor = "Teams wait for massive enterprise software rollouts before changing how they handle daily work.",
-                    cognitiveTension = "Waiting for permission leaves your team trapped in manual busywork while agile competitors automate.",
-                    visualReframe = "Audit One Hand-Built Workflow This Week",
-                    screenHeadline = "Build Your First Conveyor Belt",
+                    familiarAnchor = "We often measure success by how flawlessly we delivered our own information.",
+                    cognitiveTension = "Judging the broadcast instead of the reception leaves us wondering why nothing changes.",
+                    visualReframe = "True success is measured by the effortless momentum we create in our listeners.",
+                    screenHeadline = "Measure Alignment, Not Just Delivery",
                     screenVisualElements = listOf(
-                        "1. Spot one repetitive hand-built task",
-                        "2. Define strict inputs and guardrails",
-                        "3. Automate assembly, keep the gate"
+                        "Ask a collaborative question",
+                        "Listen for shared relief",
+                        "Move forward together"
                     ),
-                    narrationScript = "Remember: this entire five-minute briefing—from storyboard logic to visual layout and voice synthesis—came off an AI conveyor belt in minutes rather than days. Not because the technology is magic, but because the workflow was engineered to pass structured work forward without human friction. You do not need a massive corporate overhaul to start. Look at your calendar this week and pick one recurring deliverable you still build by hand—whether it is status reports, client briefs, or training decks. Map out the repeatable steps, defer the routine assembly to an automated pipeline, and keep your energy for the final quality gate. Which workflow on your desk will you put on the belt first?"
+                    narrationScript = "We usually measure the success of a pitch by how flawlessly we delivered our own information. And it makes perfect sense—we worked hard on the material, so we want to hit every mark. But when we only judge our broadcast, we completely ignore the reception, leaving us wondering weeks later why nothing actually changed. The friction isn't the audience resisting; it's that we forgot to check if the conveyor belt actually connected our minds to theirs. Have you ever noticed the palpable relief in a room when everyone finally clicks onto the exact same wavelength? <break time='2.0s'/> For your very next conversation, simply ask one curious question to confirm their alignment, and step confidently into that shared reality together."
                 )
             )
         )

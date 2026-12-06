@@ -764,6 +764,9 @@
     const d = ev.data || {};
     if (ev.type === 'init') {
       state.sample = d.sample_deck;
+      if ($('in-json') && !$('in-json').value.trim() && state.sample) {
+        $('in-json').value = JSON.stringify(state.sample, null, 2);
+      }
       $('set-key').value = d.api_key || '';
       $('set-model').value = d.model || 'gemini-3.5-flash';
       populateVoices(d.voices, d.recommended_voice, d.saved_engine, d.saved_voice);

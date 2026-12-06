@@ -235,11 +235,15 @@
                 </label>
               </div>
 
-              <div class="field checkbox-field">
-                <label class="checkbox-label">
-                  <input type="checkbox" id="render-intro-toggle" checked />
-                  <span>Include "Conveyor Belt" falling-bulb intro &amp; jingle (3.6s)</span>
-                </label>
+              <div class="field">
+                <label for="render-splash-select">Opening Splash Screen &amp; Bumper</label>
+                <select id="render-splash-select">
+                  <option value="edison">Vintage Edison Bulb &amp; Mechanical Belt (3.6s)</option>
+                  <option value="arctic_fox">Arctic Fox Looking Up at Logo (3.6s)</option>
+                  <option value="minimalist">Minimalist Precision Track (2.8s)</option>
+                  <option value="falling_bulb">Parody Gag: Falling &amp; Cracking Bulb (3.6s)</option>
+                  <option value="none">None (No Splash / Start Immediately)</option>
+                </select>
               </div>
             </div>
 
@@ -247,9 +251,14 @@
               <button type="button" class="btn btn-primary btn-lg" id="btn-render-video">
                 Generate MP4 Video
               </button>
-              <button type="button" class="btn btn-secondary" id="btn-preview-intro">
-                Preview Intro Splash &amp; Jingle
-              </button>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn btn-secondary" id="btn-replay-splash" style="flex:1;">
+                  Replay Splash
+                </button>
+                <button type="button" class="btn btn-secondary" id="btn-preview-intro" style="flex:1.2;">
+                  Preview Bumper MP4
+                </button>
+              </div>
             </div>
 
             <!-- Live Progress -->
@@ -301,6 +310,17 @@
           <label for="setting-api-key">Gemini API Key (Optional override if GEMINI_API_KEY is not set in env)</label>
           <input type="password" id="setting-api-key" placeholder="AIza..." autocomplete="off" />
           <span class="field-hint">Stored only in your browser's localStorage and sent directly to your local FastAPI server.</span>
+        </div>
+
+        <div class="field">
+          <label for="setting-splash-select">App &amp; Video Splash Screen</label>
+          <select id="setting-splash-select">
+            <option value="edison">Vintage Edison Bulb &amp; Mechanical Belt (3.6s)</option>
+            <option value="arctic_fox">Arctic Fox Looking Up at Logo (3.6s)</option>
+            <option value="minimalist">Minimalist Precision Track (2.8s)</option>
+            <option value="falling_bulb">Parody Gag: Falling &amp; Cracking Bulb (3.6s)</option>
+            <option value="none">None (Skip Splash)</option>
+          </select>
         </div>
 
         <div class="field">

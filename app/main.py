@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.env_check import get_environment_status
 from app.gemini_service import generate_presentation_plan, regenerate_single_slide
-from app.intro_splash import INTRO_DURATION_SEC, ensure_intro_splash_mp4
+from app.intro_splash import duration_for_style, ensure_intro_splash_mp4, normalize_splash_style
 from app.schemas import (
     EpiphanySlide,
     GenerateRequest,
@@ -370,10 +370,11 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
         )
 
         # Optional Step 2.5: Prepare cached Conveyor Belt intro splash + jingle
+        effective_style = normalize_splash_style(req.splash_style) if req.include_intro else "none"
         intro_mp4: Optional[Path] = None
-        if req.include_intro:
-            job.log("Preparing Conveyor Belt intro splash animation & jingle...", 76, "Intro Splash")
-            intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR)
+        if effective_style != "none":
+            job.log(f"Preparing '{effective_style}' splash animation & jingle...", 76, "Intro Splash")
+            intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR, style=effective_style)
 
         # Step 3: Assemble final MP4 via FFmpeg (78% -> 100%)
         job.log("Assembling final MP4 with FFmpeg crossfades and captions...", 80, "FFmpeg Mastering")
@@ -392,7 +393,8 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             on_status=_on_ffmpeg_status,
         )
 
-        total_dur = sum(r.duration_sec + 0.55 for r in audio_results) + (INTRO_DURATION_SEC if intro_mp4 else 0.0)
+        intro_dur = duration_for_style(effective_style) if intro_mp4 else 0.0
+        total_dur = sum(r.duration_sec + 0.55 for r in audio_results) + intro_dur
         job.duration_sec = round(total_dur, 1)
         job.video_url = f"/api/videos/{job.job_id}.mp4"
         job.status = "completed"
@@ -405,12 +407,17 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
 
 
 @app.get("/api/intro-preview.mp4")
-async def api_intro_preview() -> FileResponse:
+async def api_intro_preview(style: str = Query(default="edison")) -> FileResponse:
+    clean = normalize_splash_style(style)
+    if clean == "none":
+        raise HTTPException(status_code=400, detail="Splash style is set to 'none'.")
     try:
-        intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR)
+        intro_mp4 = await ensure_intro_splash_mp4(INTRO_DIR, style=clean)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to build intro splash: {exc}") from exc
-    return FileResponse(intro_mp4, media_type="video/mp4", filename="conveyor_belt_intro.mp4")
+    if not intro_mp4:
+        raise HTTPException(status_code=400, detail="No intro splash generated.")
+    return FileResponse(intro_mp4, media_type="video/mp4", filename=f"conveyor_belt_intro_{clean}.mp4")
 
 
 @app.post("/api/render")

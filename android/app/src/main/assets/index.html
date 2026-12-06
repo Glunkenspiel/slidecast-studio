@@ -14,20 +14,9 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: var(--bg); color: var(--text); font-family: Roboto, -apple-system, sans-serif; font-size: 14px; line-height: 1.45; padding-bottom: 48px; }
   .hidden { display: none !important; }
-  .cb-splash { position: fixed; inset: 0; z-index: 120; background: #0c0f14; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 0.45s ease; }
+  .cb-splash { position: fixed; inset: 0; z-index: 120; background: #07090e; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 0.42s ease; }
   .cb-splash.fade { opacity: 0; pointer-events: none; }
-  .cb-glow { position: absolute; width: 320px; height: 320px; border-radius: 50%; background: radial-gradient(circle, rgba(255,209,102,0.38) 0%, rgba(232,168,56,0.12) 45%, transparent 72%); opacity: 0; transform: scale(0.8); transition: opacity 0.45s, transform 0.55s; }
-  .cb-splash.lit .cb-glow { opacity: 1; transform: scale(1.1); }
-  .cb-bulb { position: relative; z-index: 2; margin-bottom: 12px; opacity: 0; transform: translateY(10px); transition: opacity 0.35s, transform 0.35s; }
-  .cb-splash.show-bulb .cb-bulb { opacity: 1; transform: translateY(0); }
-  .cb-glass { fill: rgba(255,255,255,0.03); stroke: #475569; transition: stroke 0.3s; }
-  .cb-fil { stroke: #4b5563; transition: stroke 0.25s; }
-  .cb-rays { opacity: 0; transition: opacity 0.3s; }
-  .cb-splash.lit .cb-glass { fill: url(#aLit); stroke: #f5b841; }
-  .cb-splash.lit .cb-fil { stroke: #fff6cc; }
-  .cb-splash.lit .cb-rays { opacity: 1; }
-  .cb-word { position: relative; z-index: 2; font-size: 32px; font-weight: 800; letter-spacing: -0.03em; color: #e5e9f0; transition: color 0.3s, text-shadow 0.35s; }
-  .cb-splash.lit .cb-word { color: #fff8e7; text-shadow: 0 0 24px rgba(255,200,87,0.45); }
+  .cb-skip { position: absolute; bottom: 24px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(226,232,240,0.45); }
   header { position: sticky; top: 0; z-index: 20; background: rgba(12,15,20,0.95); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); padding: 12px 16px; }
   .head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
@@ -65,22 +54,26 @@
   .lbl-row input { flex: 1; padding: 8px 10px; font-size: 13px; }
   .prog-track { width: 100%; height: 8px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin: 10px 0; }
   .prog-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.2s; }
-  .log { background: #080a0e; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: monospace; font-size: 11px; color: #aeb8c7; max-height: 140px; overflow-y: auto; white-space: pre-wrap; }
+  .log { background: #080a0e; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: monospace; font-size: 11px; color: #aeb8c7; max-height: 150px; overflow-y: auto; white-space: pre-wrap; }
   video { width: 100%; aspect-ratio: 16/9; border-radius: 10px; background: #000; border: 1px solid var(--border-s); margin-bottom: 12px; }
   .toast { position: fixed; bottom: 18px; left: 16px; right: 16px; z-index: 60; background: var(--elev); border: 1px solid var(--border-s); color: var(--text); padding: 12px 14px; border-radius: 10px; font-size: 13px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
   .modal-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.75); display: grid; place-items: center; padding: 16px; }
-  .modal { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border-s); border-radius: var(--r); padding: 18px; }
+  .modal { width: 100%; max-width: 460px; background: var(--surface); border: 1px solid var(--border-s); border-radius: var(--r); padding: 18px; }
 </style>
 </head>
 <body>
-  <div id="cb-splash" class="cb-splash">
-    <canvas id="cb-splash-canvas" width="960" height="540" style="width:100%;max-width:520px;height:auto;"></canvas>
+  <div id="cb-splash" class="cb-splash hidden">
+    <canvas id="cb-splash-canvas" width="960" height="540" style="width:100%;max-width:560px;height:auto;"></canvas>
+    <div class="cb-skip">Tap anywhere to skip</div>
   </div>
 
   <header>
     <div class="head-row">
       <div class="brand"><div class="mark">CB</div><span>Conveyor Belt</span></div>
-      <button class="btn btn-g btn-sm" id="btn-settings">API Settings</button>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-g btn-sm" id="btn-replay-top" title="Play selected splash screen">Splash</button>
+        <button class="btn btn-g btn-sm" id="btn-settings">Settings</button>
+      </div>
     </div>
     <div class="tabs">
       <button class="tab active" id="tab-1">1. Brief / Import</button>
@@ -156,7 +149,7 @@
     <section class="panel" id="stage-3">
       <div class="card">
         <h2 id="r-title">Ready to Render On Device</h2>
-        <p class="sub" id="r-summary">Gemini Studio / Google HD WaveNet TTS + 1080p Slides + Hardware MediaCodec H.264/AAC.</p>
+        <p class="sub" id="r-summary">Gemini Studio / Google HD WaveNet TTS + Native 1080p Slides + Hardware MediaCodec H.264/AAC.</p>
         <div class="field">
           <label>Narrator Voice (Gemini Studio AI or Google HD WaveNet)</label>
           <div class="row" style="align-items:center;">
@@ -165,6 +158,18 @@
           </div>
           <audio id="aud-player" class="hidden"></audio>
         </div>
+
+        <div class="field">
+          <label>Opening Splash Screen &amp; Video Bumper</label>
+          <select id="splash-sel">
+            <option value="edison">Vintage Edison Bulb &amp; Mechanical Belt (3.6s)</option>
+            <option value="arctic_fox">Arctic Fox Looking Up at Logo (3.6s)</option>
+            <option value="minimalist">Minimalist Precision Track (2.8s)</option>
+            <option value="falling_bulb">Parody Gag: Falling &amp; Cracking Bulb (3.6s)</option>
+            <option value="none">None (No Splash / Start Immediately)</option>
+          </select>
+        </div>
+
         <div class="field">
           <label><span>Crossfade</span><span class="mono" id="xf-lbl">0.45s</span></label>
           <input type="range" id="in-xf" min="0" max="0.5" step="0.05" value="0.45" style="width:100%;accent-color:var(--accent);" />
@@ -175,14 +180,12 @@
             <span>Burn in synchronized captions</span>
           </label>
         </div>
-        <div class="field">
-          <label style="justify-content:flex-start;gap:8px;align-items:center;">
-            <input type="checkbox" id="in-intro" checked style="width:16px;height:16px;accent-color:var(--accent);" />
-            <span>Include "Conveyor Belt" falling-bulb intro &amp; jingle (3.6s)</span>
-          </label>
-        </div>
+
         <button class="btn btn-p" id="btn-render" style="margin-bottom:8px;">Generate 1080p MP4 On Device</button>
-        <button class="btn btn-s" id="btn-preview-intro" style="width:100%;">Preview Intro Bumper &amp; Jingle</button>
+        <div class="row">
+          <button class="btn btn-s btn-sm" id="btn-replay-stage3">Replay Splash Screen</button>
+          <button class="btn btn-s btn-sm" id="btn-preview-intro">Preview Bumper MP4 &amp; Jingle</button>
+        </div>
 
         <div id="prog-wrap" class="hidden" style="margin-top:14px;">
           <div class="head-row"><strong id="p-stage">Starting...</strong><span class="mono" id="p-pct">0%</span></div>
@@ -206,8 +209,21 @@
   <!-- SETTINGS MODAL -->
   <div class="modal-bg hidden" id="modal-settings">
     <div class="modal">
-      <h2>Gemini Studio Settings</h2>
-      <p class="sub">Add your Gemini API Key to unlock Option A Storyboard Generation AND Gemini Studio AI Narrator Voices (Kore, Charon, Fenrir, Aoede).</p>
+      <h2>Conveyor Belt Settings</h2>
+      <p class="sub">Configure your Splash Screen style and Gemini API Key (unlocks Storyboard Generation + Gemini Studio AI Narrator Voices).</p>
+      <div class="field">
+        <label>App &amp; Video Splash Screen</label>
+        <div class="row" style="align-items:center;">
+          <select id="set-splash" style="flex:2.2;">
+            <option value="edison">Vintage Edison Bulb &amp; Mechanical Belt</option>
+            <option value="arctic_fox">Arctic Fox Looking Up at Logo</option>
+            <option value="minimalist">Minimalist Precision Track</option>
+            <option value="falling_bulb">Parody: Falling &amp; Cracking Bulb</option>
+            <option value="none">None (Skip Splash)</option>
+          </select>
+          <button type="button" class="btn btn-s btn-sm" id="btn-preview-set-splash" style="flex:0.8;padding:10px 8px;">Preview</button>
+        </div>
+      </div>
       <div class="field">
         <label>Gemini API Key</label>
         <input type="password" id="set-key" placeholder="AIza..." />
@@ -228,7 +244,7 @@
 <script>
 (() => {
   const LAYOUTS = ['title','before-after-flip','threshold-radar','conductor-network','value-inversion','action-roadmap'];
-  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', logs: [] };
+  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', logs: [] };
   const $ = (id) => document.getElementById(id);
   const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
   const fmtSec = (sec) => { const t = Math.round(sec); const m = Math.floor(t/60); return m ? `${m}m ${t%60}s` : `${t}s`; };
@@ -237,6 +253,368 @@
   function toast(msg) {
     const el = $('toast'); el.textContent = msg; el.classList.remove('hidden');
     clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.add('hidden'), 3400);
+  }
+
+  function syncSplashSelects(style, persist = false) {
+    const val = style || 'edison';
+    state.splash = val;
+    if ($('splash-sel')) $('splash-sel').value = val;
+    if ($('set-splash')) $('set-splash').value = val;
+    const isNone = val === 'none';
+    if ($('btn-preview-intro')) $('btn-preview-intro').disabled = isNone;
+    if (persist && window.AndroidStudio && AndroidStudio.saveSplashStyle) {
+      AndroidStudio.saveSplashStyle(val);
+    }
+  }
+
+  // =========================================================================
+  // 4-STYLE LIVE CANVAS SPLASH RENDERER (edison | arctic_fox | minimalist | falling_bulb)
+  // =========================================================================
+  const STARS = [
+    [160,92,2.4,0.2],[285,168,1.8,1.4],[410,84,2.8,2.7],[530,210,1.6,0.8],[680,118,2.2,3.5],[825,74,3.0,1.9],
+    [960,140,1.7,4.2],[1140,88,2.6,0.5],[1290,156,2.0,2.3],[1450,96,3.1,3.9],[1610,182,1.9,1.1],[1760,112,2.5,4.8],
+    [220,310,1.5,2.1],[390,275,2.1,5.2],[1540,290,2.2,0.9],[1710,265,1.7,3.1]
+  ];
+  const SHARDS = [[-130,-160],[-85,-205],[-45,-130],[28,-175],[70,-145],[115,-190],[145,-120]];
+
+  function edisonGlow(t) {
+    if (t < 0.16) return 0.02;
+    if (t < 0.23) return 0.48;
+    if (t < 0.32) return 0.07;
+    if (t < 0.40) return 0.82;
+    if (t < 0.47) return 0.18;
+    if (t < 0.56) return 0.92;
+    if (t < 0.63) return 0.34;
+    if (t < 1.06) { const u = Math.min(1, (t - 0.63) / 0.43); return 0.42 + 0.58 * (u * u * (3 - 2 * u)); }
+    return Math.min(1, 0.97 + 0.03 * Math.sin(t * 36));
+  }
+
+  function edisonTravel(t) {
+    if (t <= 1.12) return 0;
+    const dt = t - 1.12, accel = 0.45, vMax = 295;
+    return dt < accel ? 0.5 * (vMax / accel) * dt * dt : 0.5 * vMax * accel + vMax * (dt - accel);
+  }
+
+  function drawSprocket(ctx, cx, cy, r, teeth, deg, glow) {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(deg * Math.PI / 180);
+    ctx.fillStyle = `rgb(${Math.round(58+52*glow)},${Math.round(52+36*glow)},44)`;
+    for (let i = 0; i < teeth; i++) {
+      ctx.save(); ctx.rotate(i * Math.PI * 2 / teeth);
+      ctx.beginPath(); ctx.roundRect(-7, -r - 9, 14, 14, 2); ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#22201e'; ctx.strokeStyle = `rgb(${Math.round(105+80*glow)},${Math.round(88+52*glow)},64)`; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2); ctx.stroke();
+    for (let k = 0; k < 4; k++) { ctx.save(); ctx.rotate(k * Math.PI / 4); ctx.beginPath(); ctx.moveTo(-r*0.85,0); ctx.lineTo(r*0.85,0); ctx.stroke(); ctx.restore(); }
+    ctx.fillStyle = '#b08442'; ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEdisonSplash(ctx, t) {
+    const glow = edisonGlow(t), travel = edisonTravel(t);
+    ctx.fillStyle = '#0a0908'; ctx.fillRect(0, 0, 1920, 1080);
+    const bx = 560 + travel, by = 656 + (bx - 300) * 0.038 - 68;
+    if (glow > 0.03) {
+      const rg = ctx.createRadialGradient(bx, by, 10, bx, by, 820);
+      rg.addColorStop(0, `rgba(255,168,52,${0.46 * glow})`);
+      rg.addColorStop(0.5, `rgba(184,96,24,${0.18 * glow})`);
+      rg.addColorStop(1, 'rgba(10,9,8,0)');
+      ctx.fillStyle = rg; ctx.fillRect(0, 0, 1920, 1080);
+    }
+    const tv = 0.18 + 0.82 * glow;
+    ctx.save();
+    ctx.font = '900 88px Roboto, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = `rgba(${Math.round(180+75*glow)},${Math.round(158+78*glow)},${Math.round(126+74*glow)},${tv})`;
+    if (glow > 0.2) { ctx.shadowColor = `rgba(255,152,36,${0.6*glow})`; ctx.shadowBlur = 30; }
+    ctx.fillText('CONVEYOR BELT', 960, 255);
+    ctx.shadowBlur = 0;
+    ctx.font = '700 20px Roboto, sans-serif';
+    ctx.fillStyle = `rgba(232,168,56,${0.85 * tv})`;
+    ctx.fillText('VINTAGE CRAFT  •  MECHANICAL PRECISION', 960, 326);
+    ctx.restore();
+
+    ctx.save(); ctx.translate(300, 656); ctx.rotate(0.038);
+    const span = 1320, gh = 88, lbx = bx - 300;
+    ctx.fillStyle = '#181716'; ctx.fillRect(130, gh, 38, 360); ctx.fillRect(span - 168, gh, 38, 360);
+    ctx.fillStyle = '#1c1b1a'; ctx.strokeStyle = `rgb(${Math.round(72+110*glow)},${Math.round(64+68*glow)},${Math.round(54+20*glow)})`; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.roundRect(-10, 8, span + 20, gh - 8, 18); ctx.fill(); ctx.stroke();
+
+    for (let sx = -38 + (travel % 38); sx < span + 38; sx += 38) {
+      if (sx >= 14 && sx <= span - 36) {
+        const sh = Math.max(0, 1 - Math.abs(sx + 14 - lbx) / 260) * glow;
+        ctx.fillStyle = `rgb(${Math.round(46+145*sh)},${Math.round(44+98*sh)},${Math.round(42+40*sh)})`;
+        ctx.beginPath(); ctx.roundRect(sx, -7, 29, 14, 3); ctx.fill();
+      }
+    }
+    const gDeg = travel * 1.15;
+    drawSprocket(ctx, 26, gh/2 + 4, 48, 12, gDeg, glow);
+    drawSprocket(ctx, span - 26, gh/2 + 4, 48, 12, gDeg, glow);
+    for (let rx = 185; rx <= span - 180; rx += 164) {
+      ctx.save(); ctx.translate(rx, gh/2 + 4); ctx.rotate(gDeg * Math.PI / 100);
+      ctx.fillStyle = '#262422'; ctx.strokeStyle = '#6c6050'; ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-14,0); ctx.lineTo(14,0); ctx.moveTo(0,-14); ctx.lineTo(0,14); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Vintage ST64 Squirrel-Cage Edison Bulb rolling on slats
+    const roll = travel / 46;
+    ctx.save(); ctx.translate(lbx, -58); ctx.rotate((travel > 0 ? Math.sin(travel * 0.16) * 1.6 : 0) * Math.PI / 180);
+    if (glow > 0.02) {
+      const hg = ctx.createRadialGradient(18, 0, 8, 18, 0, 230);
+      hg.addColorStop(0, `rgba(255,196,92,${0.66 * glow})`); hg.addColorStop(1, 'rgba(210,100,20,0)');
+      ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(18, 0, 230, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = '#161413'; ctx.beginPath(); ctx.moveTo(-108,-13); ctx.lineTo(-118,-7); ctx.lineTo(-118,7); ctx.lineTo(-108,13); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#a87e3c'; ctx.strokeStyle = '#deb66c'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(-108, -25, 42, 50, 6); ctx.fill(); ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(-66, -24);
+    ctx.bezierCurveTo(-28, -28, 4, -52, 44, -52);
+    ctx.bezierCurveTo(82, -52, 106, -28, 107, -5);
+    ctx.lineTo(118, 0); ctx.lineTo(107, 5);
+    ctx.bezierCurveTo(106, 28, 82, 52, 44, 52);
+    ctx.bezierCurveTo(4, 52, -28, 28, -66, 24);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(245,180,82,${0.14 + 0.34 * glow})`;
+    ctx.strokeStyle = `rgba(245,192,108,${0.48 + 0.44 * glow})`;
+    ctx.lineWidth = 3; ctx.fill(); ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(210,190,160,0.6)'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(-66, 0); ctx.lineTo(64, 0); ctx.stroke();
+
+    for (let i = 0; i < 6; i++) {
+      const th = roll + i * Math.PI / 3;
+      const yp = Math.sin(th) * 31;
+      ctx.beginPath();
+      ctx.moveTo(-40, yp * 0.22); ctx.lineTo(-22, yp * 0.78);
+      ctx.bezierCurveTo(8, yp, 40, yp, 64, yp * 0.88);
+      ctx.lineTo(-38, yp * 0.12);
+      if (glow > 0.03) {
+        ctx.strokeStyle = `rgba(255,142,28,${0.55 * glow})`; ctx.lineWidth = 6; ctx.stroke();
+        ctx.strokeStyle = `rgba(255,238,185,${0.92 * glow})`; ctx.lineWidth = 2.3; ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(85,72,60,0.7)'; ctx.lineWidth = 2; ctx.stroke();
+      }
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawArcticFoxSplash(ctx, t) {
+    const sky = ctx.createLinearGradient(960, 0, 960, 920);
+    sky.addColorStop(0, '#050a16'); sky.addColorStop(0.58, '#0b182c'); sky.addColorStop(1, '#132844');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, 1920, 1080);
+
+    for (const [sx, sy, sr, ph] of STARS) {
+      const tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.4 + ph));
+      ctx.fillStyle = `rgba(232,244,255,${0.86 * tw})`;
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Aurora Borealis ribbon
+    const ag = ctx.createLinearGradient(300, 220, 1650, 420);
+    ag.addColorStop(0, 'rgba(45,212,191,0)'); ag.addColorStop(0.35, 'rgba(45,212,191,0.16)');
+    ag.addColorStop(0.72, 'rgba(232,168,56,0.19)'); ag.addColorStop(1, 'rgba(56,189,248,0)');
+    ctx.fillStyle = ag;
+    ctx.beginPath();
+    ctx.moveTo(180, 340);
+    ctx.bezierCurveTo(620, 180 + Math.sin(t*1.4)*22, 1180, 410 + Math.cos(t*1.2)*24, 1780, 220);
+    ctx.lineTo(1780, 380);
+    ctx.bezierCurveTo(1180, 530 + Math.cos(t*1.2)*24, 620, 310 + Math.sin(t*1.4)*22, 180, 450);
+    ctx.closePath(); ctx.fill();
+
+    // Overhead Conveyor Belt Logo
+    const lf = Math.min(1, Math.max(0, (t - 0.30) / 0.90));
+    const le = lf * lf * (3 - 2 * lf);
+    const lx = 1080, ly = 258;
+    if (le > 0.01) {
+      const lg = ctx.createRadialGradient(lx, ly, 10, lx, ly, 420);
+      lg.addColorStop(0, `rgba(255,204,102,${0.36 * le})`); lg.addColorStop(1, 'rgba(255,204,102,0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lx, ly, 420, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = `rgba(16,28,48,${0.82 * le})`; ctx.strokeStyle = `rgba(232,168,56,${0.95 * le})`; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.roundRect(lx - 92, ly - 108, 184, 40, 20); ctx.fill(); ctx.stroke();
+      for (let k = 0; k < 3; k++) {
+        const u = (t * 0.45 + k / 3) % 1;
+        ctx.fillStyle = `rgba(255,224,140,${0.95 * le})`;
+        ctx.beginPath(); ctx.arc(lx - 64 + u * 128, ly - 88, 7, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.save();
+      ctx.font = '900 82px Roboto, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = `rgba(248,251,255,${le})`;
+      ctx.shadowColor = `rgba(232,168,56,${0.55 * le})`; ctx.shadowBlur = 28;
+      ctx.fillText('CONVEYOR BELT', lx, ly + 4);
+      ctx.shadowBlur = 0;
+      ctx.font = '700 19px Roboto, sans-serif'; ctx.fillStyle = `rgba(232,168,56,${0.86 * le})`;
+      ctx.fillText('IDEAS IN NORTHERN MOTION', lx, ly + 58);
+      ctx.restore();
+    }
+
+    // Snow hills
+    ctx.fillStyle = '#162842';
+    ctx.beginPath(); ctx.moveTo(0,845); ctx.bezierCurveTo(480,770,1120,795,1920,735); ctx.lineTo(1920,1080); ctx.lineTo(0,1080); ctx.closePath(); ctx.fill();
+    const sg = ctx.createLinearGradient(960, 760, 960, 1080);
+    sg.addColorStop(0, '#d4e4f8'); sg.addColorStop(0.45, '#9ab4d6'); sg.addColorStop(1, '#627ea6');
+    ctx.fillStyle = sg;
+    ctx.beginPath(); ctx.moveTo(0,805); ctx.bezierCurveTo(420,748,820,818,1340,855); ctx.bezierCurveTo(1580,872,1760,850,1920,838); ctx.lineTo(1920,1080); ctx.lineTo(0,1080); ctx.closePath(); ctx.fill();
+
+    // Arctic Fox seated at (585, 796) tilting its head up toward the logo!
+    const lp = Math.min(1, Math.max(0, (t - 0.62) / 1.05));
+    const look = lp * lp * (3 - 2 * lp);
+    const headRad = (4 - 37 * look) * Math.PI / 180;
+    const sway = Math.sin(t * 2.4) * 7;
+
+    ctx.save(); ctx.translate(585, 796);
+    ctx.fillStyle = 'rgba(62,88,128,0.34)'; ctx.beginPath(); ctx.ellipse(-10, 4, 125, 18, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Fluffy tail
+    ctx.fillStyle = '#eaf2fe';
+    ctx.beginPath();
+    ctx.moveTo(-58, -12);
+    ctx.bezierCurveTo(-148, -26 + sway*0.4, -210, -92 + sway, -176, -146 + sway);
+    ctx.bezierCurveTo(-146, -186 + sway, -72, -162 + sway*0.6, -44, -110);
+    ctx.bezierCurveTo(-28, -78, -32, -34, -58, -12);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(-166, -132 + sway, 24, 0, Math.PI * 2); ctx.fill();
+
+    // Body + forelegs + chest ruff
+    ctx.fillStyle = '#eef5ff';
+    ctx.beginPath(); ctx.moveTo(-66, 2); ctx.bezierCurveTo(-82, -58, -56, -142, 4, -166); ctx.bezierCurveTo(42, -180, 68, -148, 66, -92); ctx.lineTo(54, 4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f6faff';
+    ctx.beginPath(); ctx.roundRect(40, -76, 28, 84, 13); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(60, 3, 22, 9, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(6,-162); ctx.bezierCurveTo(48,-172,84,-142,82,-104); ctx.lineTo(68,-96); ctx.lineTo(76,-82); ctx.bezierCurveTo(54,-64,22,-78,8,-114); ctx.closePath(); ctx.fill();
+
+    // Pivoting head, ears & snout
+    ctx.save(); ctx.translate(28, -162); ctx.rotate(headRad);
+    ctx.fillStyle = '#d6e4f6';
+    ctx.beginPath(); ctx.moveTo(-10,-34); ctx.bezierCurveTo(-18,-72,-2,-96,10,-94); ctx.bezierCurveTo(20,-76,22,-50,14,-30); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f8fbff';
+    ctx.beginPath();
+    ctx.moveTo(-36,-6); ctx.bezierCurveTo(-44,-34,-24,-60,12,-58); ctx.bezierCurveTo(38,-56,54,-38,86,-24);
+    ctx.bezierCurveTo(94,-20,94,-10,84,-6); ctx.bezierCurveTo(62,2,44,8,22,12); ctx.lineTo(6,20); ctx.lineTo(-6,12); ctx.lineTo(-22,16); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f5faff';
+    ctx.beginPath(); ctx.moveTo(-26,-30); ctx.bezierCurveTo(-34,-68,-18,-96,-2,-92); ctx.bezierCurveTo(10,-72,10,-46,2,-24); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#647692';
+    ctx.beginPath(); ctx.moveTo(-18,-34); ctx.bezierCurveTo(-22,-60,-12,-78,-3,-76); ctx.bezierCurveTo(4,-62,4,-44,-2,-30); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#141924'; ctx.beginPath(); ctx.ellipse(86, -17, 6.5, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(36, -27, 8, 5.5, -0.14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(39, -29, 2.4, 0, Math.PI * 2); ctx.fill();
+
+    if (t >= 1.9 && t <= 3.2) {
+      const bu = (t - 1.9) / 1.3;
+      ctx.fillStyle = `rgba(224,240,255,${Math.sin(bu * Math.PI) * 0.32})`;
+      ctx.beginPath(); ctx.arc(104 + bu*36, -24 - bu*44, 8 + bu*14, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawMinimalistSplash(ctx, t) {
+    ctx.fillStyle = '#0b0d12'; ctx.fillRect(0, 0, 1920, 1080);
+    const lu = Math.min(1, t / 0.72), le = 1 - Math.pow(1 - lu, 3), hs = 310 * le;
+    ctx.strokeStyle = 'rgba(226,232,240,0.28)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(960 - hs, 558); ctx.lineTo(960 + hs, 558); ctx.stroke();
+    if (le > 0.1) {
+      const cu = Math.min(1, Math.max(0, (t - 0.08) / 1.35)), ce = cu * cu * (3 - 2 * cu), cw = 68;
+      const cx = (960 - hs + cw/2) + ce * Math.max(0, hs * 2 - cw);
+      ctx.fillStyle = '#e8a838'; ctx.beginPath(); ctx.roundRect(cx - cw/2, 555.5, cw, 5, 3); ctx.fill();
+    }
+    const tu = Math.min(1, Math.max(0, (t - 0.22) / 0.78)), te = 1 - Math.pow(1 - tu, 3);
+    if (te > 0.01) {
+      ctx.font = '800 62px Roboto, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = `rgba(243,245,248,${te})`;
+      ctx.fillText('C O N V E Y O R   B E L T', 960, 508 + (1 - te) * 14);
+    }
+    [0.62, 0.86, 1.10].forEach((dt, i) => {
+      const du = Math.min(1, Math.max(0, (t - dt) / 0.25));
+      if (du > 0) {
+        ctx.fillStyle = i === 0 ? `rgba(232,168,56,${du})` : `rgba(148,163,184,${(0.55 - i*0.15)*du})`;
+        ctx.beginPath(); ctx.arc(936 + i * 24, 594, 4, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+  }
+
+  function drawFallingBulbSplash(ctx, t) {
+    const impact = 2.05, cracked = t >= impact;
+    const flick = (t >= 2.18 && t <= 2.24) || (t >= 2.34 && t <= 2.39);
+    const lit = !cracked || flick;
+    ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, 1920, 1080);
+    const sg = ctx.createLinearGradient(960, 0, 960, 920);
+    sg.addColorStop(0, `rgba(255,220,130,${lit ? 0.25 : 0.08})`); sg.addColorStop(1, 'rgba(7,9,14,0)');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(820,-20); ctx.lineTo(1100,-20); ctx.lineTo(1620,900); ctx.lineTo(300,900); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(160,888); ctx.lineTo(1760,888); ctx.stroke();
+    ctx.font = '900 92px Roboto, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = lit ? '#fff9eb' : '#dce3ee';
+    if (!cracked) { ctx.fillText('CONVEYOR BELT', 960, 315); }
+    else { ctx.fillText('CONVEYOR BEL', 922, 315); ctx.save(); ctx.translate(1312, 315); ctx.rotate(0.15); ctx.fillText('T', 0, 6); ctx.restore(); }
+    const bL = 430, bR = 1310, bT = 660, bH = 52;
+    ctx.strokeStyle = '#283244'; ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(540,bT+bH); ctx.lineTo(510,888); ctx.moveTo(1190,bT+bH); ctx.lineTo(1220,888); ctx.stroke();
+    ctx.fillStyle = '#151c27'; ctx.strokeStyle = lit ? '#eab308' : '#475569'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(bL, bT, bR-bL, bH, 26); ctx.fill(); ctx.stroke();
+    for (let rx = bL+46; rx <= bR-40; rx += 132) { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(rx, bT+26, 14, 0, 6.28); ctx.stroke(); }
+    let bx, by, rot;
+    if (t < 1.55) { const u = t/1.55; bx = 510 + u*822; by = 538 + Math.sin(t*8)*11; rot = Math.sin(t*5)*0.06; }
+    else if (t < 1.68) { const u = (t-1.55)/0.13; bx = 1332 + u*26; by = 538 + u*8; rot = u*0.42; }
+    else if (t < impact) { const u = (t-1.68)/(impact-1.68); bx = 1358 + u*66; by = 546 + u*u*306; rot = 0.42 + u*1.42; }
+    else { bx = 1428; by = 852; rot = 1.84; }
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(rot);
+    if (lit) { const g = ctx.createRadialGradient(0,-18,8,0,-18,190); g.addColorStop(0,'rgba(255,240,180,0.68)'); g.addColorStop(1,'rgba(255,180,40,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,-18,190,0,6.28); ctx.fill(); }
+    ctx.fillStyle = lit ? '#ffd666' : 'rgba(148,163,184,0.14)'; ctx.strokeStyle = lit ? '#fbbf24' : '#64748b'; ctx.lineWidth = 4;
+    ctx.beginPath();
+    if (!cracked) { ctx.arc(0,-24,46,2.45,6.97); ctx.lineTo(18,34); ctx.lineTo(-18,34); ctx.closePath(); }
+    else { ctx.moveTo(-18,34); ctx.arc(0,-24,46,2.45,4.2); ctx.lineTo(-8,-46); ctx.lineTo(6,-64); ctx.lineTo(16,-38); ctx.lineTo(36,-48); ctx.lineTo(22,12); ctx.lineTo(18,34); ctx.closePath(); }
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#334155'; ctx.fillRect(-18,34,36,20);
+    ctx.restore();
+    if (cracked) {
+      const dt = Math.min(0.65, t - impact);
+      ctx.fillStyle = 'rgba(226,240,255,0.7)';
+      for (const [vx, vy] of SHARDS) {
+        ctx.fillRect(1428 + vx*2*dt, Math.min(883, 855 + vy*2*dt + 680*dt*dt), 14, 10);
+      }
+    }
+  }
+
+  let splashAnimId = 0;
+  function playSplashOverlay(styleToPlay) {
+    const sp = $('cb-splash'), sc = $('cb-splash-canvas');
+    if (!sp || !sc) return;
+    cancelAnimationFrame(splashAnimId);
+    const style = styleToPlay || state.splash || 'edison';
+    if (style === 'none') {
+      sp.classList.add('hidden');
+      return;
+    }
+    const maxDur = style === 'minimalist' ? 2.65 : 3.35;
+    const ctx = sc.getContext('2d');
+    let stopped = false;
+    sp.classList.remove('hidden', 'fade');
+    const bye = () => {
+      if (stopped) return;
+      stopped = true;
+      sp.classList.add('fade');
+      setTimeout(() => sp.classList.add('hidden'), 430);
+    };
+    sp.onclick = bye;
+    const t0 = performance.now();
+    function frame(now) {
+      if (stopped) return;
+      const t = (now - t0) / 1000;
+      if (t >= maxDur) { bye(); return; }
+      ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+      if (style === 'arctic_fox') drawArcticFoxSplash(ctx, t);
+      else if (style === 'minimalist') drawMinimalistSplash(ctx, t);
+      else if (style === 'falling_bulb') drawFallingBulbSplash(ctx, t);
+      else drawEdisonSplash(ctx, t);
+      splashAnimId = requestAnimationFrame(frame);
+    }
+    splashAnimId = requestAnimationFrame(frame);
   }
 
   function populateVoices(voices, recommended) {
@@ -267,6 +645,7 @@
       $('set-key').value = d.api_key || '';
       $('set-model').value = d.model || 'gemini-3.5-flash';
       populateVoices(d.voices, d.recommended_voice);
+      syncSplashSelects(d.splash_style || 'edison', false);
       if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
     } else if (ev.type === 'voices_updated') {
       populateVoices(d.voices, d.recommended);
@@ -290,14 +669,17 @@
       $('p-stage').textContent = d.stage;
       $('p-pct').textContent = `${d.percent}%`;
       $('p-fill').style.width = `${d.percent}%`;
-      state.logs.push(d.message);
-      $('p-log').textContent = state.logs.slice(-20).join('\n');
+      if (state.logs[state.logs.length - 1] !== d.message) {
+        state.logs.push(d.message);
+      }
+      $('p-log').textContent = state.logs.slice(-24).join('\n');
       $('p-log').scrollTop = $('p-log').scrollHeight;
     } else if (ev.type === 'intro_preview_ready') {
-      $('btn-preview-intro').disabled = false; $('btn-preview-intro').textContent = 'Preview Intro Bumper & Jingle';
+      $('btn-preview-intro').disabled = (state.splash === 'none');
+      $('btn-preview-intro').textContent = 'Preview Bumper MP4 & Jingle';
       if (d.ok) {
         $('video-card').classList.remove('hidden');
-        $('v-path').textContent = `Conveyor Belt Intro Bumper (${fmtSec(d.duration_sec)})`;
+        $('v-path').textContent = `Splash Bumper Preview · ${d.style} (${fmtSec(d.duration_sec)})`;
         $('v-player').src = `${d.video_url}?t=${Date.now()}`;
         $('v-player').load();
         $('v-player').play().catch(() => {});
@@ -309,15 +691,16 @@
       if (d.ok) {
         $('p-stage').textContent = 'Completed!'; $('p-pct').textContent = '100%'; $('p-fill').style.width = '100%';
         $('video-card').classList.remove('hidden');
-        $('v-path').textContent = `Saved to ${d.saved_path} (${fmtSec(d.duration_sec)})`;
+        const slideNote = d.slide_count ? `${d.slide_count} slides · ` : '';
+        $('v-path').textContent = `Saved to ${d.saved_path} (${slideNote}${fmtSec(d.duration_sec)})`;
         $('v-player').src = `${d.video_url}?t=${Date.now()}`;
         $('v-player').load();
-        toast('1080p MP4 rendered and saved to Movies/ConveyorBelt!');
+        toast(`1080p MP4 (${d.slide_count || ''} slides) saved to Movies/ConveyorBelt!`);
       } else {
         const errMsg = d.error || 'Render failed.';
         $('p-stage').textContent = 'Render Failed';
         state.logs.push('ERROR: ' + errMsg);
-        $('p-log').textContent = state.logs.slice(-20).join('\n');
+        $('p-log').textContent = state.logs.slice(-24).join('\n');
         $('p-log').scrollTop = $('p-log').scrollHeight;
         toast(errMsg);
       }
@@ -434,6 +817,7 @@
     const w = state.plan.slides.reduce((a,s) => a + words(s.narration_script), 0);
     $('r-title').textContent = state.plan.deck_title;
     $('r-summary').textContent = `${state.plan.slides.length} slides · ${w} words · Est. ~${fmtSec((w/140)*60)} · 100% On-Device`;
+    syncSplashSelects(state.splash, false);
   }
 
   // Bindings
@@ -443,7 +827,30 @@
   $('deck-title').oninput = (e) => { if (state.plan) { state.plan.deck_title = e.target.value; state.plan.slides.forEach((_,i)=>refreshPreview(i)); } };
   $('theme-sel').onchange = (e) => { state.theme = e.target.value; if (state.plan) state.plan.slides.forEach((_,i)=>refreshPreview(i)); };
 
-  $('btn-sample').onclick = () => { state.plan = JSON.parse(JSON.stringify(state.sample)); setStage(2); toast('Loaded sample Epiphany deck!'); };
+  $('splash-sel').onchange = (e) => syncSplashSelects(e.target.value, true);
+  $('set-splash').onchange = (e) => syncSplashSelects(e.target.value, true);
+
+  $('btn-replay-top').onclick = () => {
+    if (state.splash === 'none') {
+      $('modal-settings').classList.remove('hidden');
+      toast('Splash is set to None — choose a splash screen below to preview!');
+    } else {
+      playSplashOverlay(state.splash);
+    }
+  };
+  $('btn-replay-stage3').onclick = () => {
+    if (state.splash === 'none') return toast('Splash is set to None — pick a splash style above!');
+    playSplashOverlay(state.splash);
+  };
+  $('btn-preview-set-splash').onclick = () => {
+    const chosen = $('set-splash').value;
+    syncSplashSelects(chosen, true);
+    if (chosen === 'none') return toast('Splash set to None (skips splash on launch & video).');
+    $('modal-settings').classList.add('hidden');
+    playSplashOverlay(chosen);
+  };
+
+  $('btn-sample').onclick = () => { state.plan = JSON.parse(JSON.stringify(state.sample)); setStage(2); toast('Loaded sample 6-slide Epiphany deck!'); };
   $('btn-resume').onclick = () => {
     const raw = AndroidStudio.getSavedDeck();
     if (!raw) return;
@@ -501,81 +908,31 @@
       state.theme,
       $('in-caps').checked,
       Number($('in-xf').value),
-      $('in-intro').checked
+      $('splash-sel').value || 'edison'
     );
   };
   $('btn-preview-intro').onclick = () => {
+    const style = $('splash-sel').value || 'edison';
+    if (style === 'none') return toast('Splash is set to None — choose a splash style above!');
     $('btn-preview-intro').disabled = true; $('btn-preview-intro').textContent = 'Building Bumper...';
-    AndroidStudio.previewIntroBumper();
+    AndroidStudio.previewIntroBumper(style);
   };
   $('btn-share').onclick = () => AndroidStudio.shareLatestVideo();
 
   $('btn-settings').onclick = () => $('modal-settings').classList.remove('hidden');
   $('btn-close-set').onclick = () => $('modal-settings').classList.add('hidden');
   $('btn-save-set').onclick = () => {
-    AndroidStudio.saveSettings($('set-key').value, $('set-model').value);
+    const chosenSplash = $('set-splash').value || 'edison';
+    syncSplashSelects(chosenSplash, true);
+    AndroidStudio.saveSettings($('set-key').value, $('set-model').value, chosenSplash);
     $('modal-settings').classList.add('hidden');
-    toast('API settings saved.');
+    toast('Settings saved.');
   };
 
-  // Live Canvas Illumination-parody launch splash (floating bulb rides belt, falls off, cracks!)
-  const sp = $('cb-splash'), sc = $('cb-splash-canvas');
-  if (sp && sc) {
-    const ctx = sc.getContext('2d');
-    const shards = [[-130,-160],[ -85,-205],[ -45,-130],[ 28,-175],[ 70,-145],[ 115,-190],[ 145,-120]];
-    let stopped = false;
-    const bye = () => { if (stopped) return; stopped = true; sp.classList.add('fade'); setTimeout(() => sp.classList.add('hidden'), 460); };
-    sp.onclick = bye;
-    const t0 = performance.now();
-    function tick(now) {
-      if (stopped) return;
-      const t = (now - t0) / 1000;
-      if (t >= 3.25) { bye(); return; }
-      const impact = 2.05, cracked = t >= impact;
-      const flick = (t >= 2.18 && t <= 2.24) || (t >= 2.34 && t <= 2.39);
-      const lit = !cracked || flick;
-      ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
-      ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, 1920, 1080);
-      const sg = ctx.createLinearGradient(960, 0, 960, 920);
-      sg.addColorStop(0, `rgba(255,220,130,${lit ? 0.25 : 0.08})`);
-      sg.addColorStop(1, 'rgba(7,9,14,0)');
-      ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(820,-20); ctx.lineTo(1100,-20); ctx.lineTo(1620,900); ctx.lineTo(300,900); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(160,888); ctx.lineTo(1760,888); ctx.stroke();
-      ctx.font = '900 92px Roboto, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = lit ? '#fff9eb' : '#dce3ee';
-      if (!cracked) { ctx.fillText('CONVEYOR BELT', 960, 315); }
-      else { ctx.fillText('CONVEYOR BEL', 922, 315); ctx.save(); ctx.translate(1312, 315); ctx.rotate(0.15); ctx.fillText('T', 0, 6); ctx.restore(); }
-      const bL = 430, bR = 1310, bT = 660, bH = 52;
-      ctx.strokeStyle = '#283244'; ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(540,bT+bH); ctx.lineTo(510,888); ctx.moveTo(1190,bT+bH); ctx.lineTo(1220,888); ctx.stroke();
-      ctx.fillStyle = '#151c27'; ctx.strokeStyle = lit ? '#eab308' : '#475569'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.roundRect(bL, bT, bR-bL, bH, 26); ctx.fill(); ctx.stroke();
-      for (let rx = bL+46; rx <= bR-40; rx += 132) { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(rx, bT+26, 14, 0, 6.28); ctx.stroke(); }
-      let bx, by, rot;
-      if (t < 1.55) { const u = t/1.55; bx = 510 + u*822; by = 538 + Math.sin(t*8)*11; rot = Math.sin(t*5)*0.06; }
-      else if (t < 1.68) { const u = (t-1.55)/0.13; bx = 1332 + u*26; by = 538 + u*8; rot = u*0.42; }
-      else if (t < impact) { const u = (t-1.68)/(impact-1.68); bx = 1358 + u*66; by = 546 + u*u*306; rot = 0.42 + u*1.42; }
-      else { bx = 1428; by = 852; rot = 1.84; }
-      ctx.save(); ctx.translate(bx, by); ctx.rotate(rot);
-      if (lit) { const g = ctx.createRadialGradient(0,-18,8,0,-18,190); g.addColorStop(0,'rgba(255,240,180,0.68)'); g.addColorStop(1,'rgba(255,180,40,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,-18,190,0,6.28); ctx.fill(); }
-      ctx.fillStyle = lit ? '#ffd666' : 'rgba(148,163,184,0.14)'; ctx.strokeStyle = lit ? '#fbbf24' : '#64748b'; ctx.lineWidth = 4;
-      ctx.beginPath();
-      if (!cracked) { ctx.arc(0,-24,46,2.45,6.97); ctx.lineTo(18,34); ctx.lineTo(-18,34); ctx.closePath(); }
-      else { ctx.moveTo(-18,34); ctx.arc(0,-24,46,2.45,4.2); ctx.lineTo(-8,-46); ctx.lineTo(6,-64); ctx.lineTo(16,-38); ctx.lineTo(36,-48); ctx.lineTo(22,12); ctx.lineTo(18,34); ctx.closePath(); }
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#334155'; ctx.fillRect(-18,34,36,20);
-      ctx.restore();
-      if (cracked) {
-        const dt = Math.min(0.65, t - impact);
-        ctx.fillStyle = 'rgba(226,240,255,0.7)';
-        for (const [vx, vy] of shards) {
-          const sx = 1428 + vx*2*dt, sy = Math.min(883, 855 + vy*2*dt + 680*dt*dt);
-          ctx.fillRect(sx, sy, 14, 10);
-        }
-      }
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
-  }
+  // Launch initial splash immediately using persisted native preference
+  const initSplash = (window.AndroidStudio && AndroidStudio.getSplashStyle) ? AndroidStudio.getSplashStyle() : 'edison';
+  syncSplashSelects(initSplash, false);
+  playSplashOverlay(initSplash);
 
   AndroidStudio.loadInitAsync();
 })();

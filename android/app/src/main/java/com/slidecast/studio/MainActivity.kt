@@ -119,11 +119,27 @@ class MainActivity : AppCompatActivity() {
     inner class StudioBridge {
 
         @JavascriptInterface
+        fun getSplashStyle(): String {
+            return IntroSplashGenerator.normalizeStyle(
+                prefs.getString("splash_style", IntroSplashGenerator.DEFAULT_STYLE)
+            )
+        }
+
+        @JavascriptInterface
+        fun saveSplashStyle(style: String) {
+            val clean = IntroSplashGenerator.normalizeStyle(style)
+            prefs.edit().putString("splash_style", clean).apply()
+        }
+
+        @JavascriptInterface
         fun loadInitAsync() {
             scope.launch {
                 val apiKey = prefs.getString("gemini_api_key", "") ?: ""
                 val voiceData = ttsEngine.listVoicesJson(apiKey.isNotBlank())
                 val savedDeck = prefs.getString("saved_deck", null)
+                val splashStyle = IntroSplashGenerator.normalizeStyle(
+                    prefs.getString("splash_style", IntroSplashGenerator.DEFAULT_STYLE)
+                )
                 val payload = JSONObject().apply {
                     put("voices", voiceData.getJSONArray("voices"))
                     put("recommended_voice", voiceData.getString("recommended"))
@@ -131,17 +147,21 @@ class MainActivity : AppCompatActivity() {
                     put("api_key", apiKey)
                     put("model", prefs.getString("gemini_model", "gemini-3.5-flash"))
                     put("has_saved_deck", !savedDeck.isNullOrBlank())
+                    put("splash_styles", IntroSplashGenerator.catalogJson())
+                    put("splash_style", splashStyle)
                 }
                 emitJsEvent("init", payload)
             }
         }
 
         @JavascriptInterface
-        fun saveSettings(apiKey: String, model: String) {
+        fun saveSettings(apiKey: String, model: String, splashStyle: String) {
             val trimmedKey = apiKey.trim()
+            val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
             prefs.edit()
                 .putString("gemini_api_key", trimmedKey)
                 .putString("gemini_model", model.trim().ifBlank { "gemini-3.5-flash" })
+                .putString("splash_style", cleanSplash)
                 .apply()
             scope.launch {
                 val voiceData = ttsEngine.listVoicesJson(trimmedKey.isNotBlank())
@@ -268,20 +288,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun previewIntroBumper() {
+        fun previewIntroBumper(splashStyle: String) {
+            val style = IntroSplashGenerator.normalizeStyle(splashStyle)
+            prefs.edit().putString("splash_style", style).apply()
             scope.launch {
-                val workDir = File(cacheDir, "work_intro_preview").apply { mkdirs() }
-                val outMp4 = File(rendersDir, "conveyor_belt_intro_v2.mp4")
+                if (style == IntroSplashGenerator.STYLE_NONE) {
+                    emitJsEvent("intro_preview_ready", JSONObject().apply {
+                        put("ok", false)
+                        put("error", "Splash is set to None — choose Edison, Arctic Fox, Minimalist, or Falling Bulb to preview.")
+                    })
+                    return@launch
+                }
+                val workDir = File(cacheDir, "work_intro_$style").apply { mkdirs() }
+                val outMp4 = File(rendersDir, "conveyor_belt_intro_${style}_v3.mp4")
                 try {
-                    val dur = if (outMp4.exists() && outMp4.length() > 20_000L) {
-                        IntroSplashGenerator.INTRO_DURATION_SEC
+                    val dur = if (outMp4.exists() && outMp4.length() > 15_000L) {
+                        IntroSplashGenerator.durationForStyle(style)
                     } else {
-                        MediaCodecVideoAssembler.assembleIntroOnlyMp4(workDir, outMp4)
+                        MediaCodecVideoAssembler.assembleIntroOnlyMp4(workDir, outMp4, style)
                     }
                     latestMp4File = outMp4
                     workDir.deleteRecursively()
                     emitJsEvent("intro_preview_ready", JSONObject().apply {
                         put("ok", true)
+                        put("style", style)
                         put("video_url", "https://appassets.androidplatform.net/renders/${outMp4.name}")
                         put("duration_sec", dur)
                     })
@@ -302,9 +332,12 @@ class MainActivity : AppCompatActivity() {
             slideTheme: String,
             burnCaptions: Boolean,
             crossfadeSec: Double,
-            includeIntro: Boolean
+            splashStyle: String
         ) {
             val apiKey = prefs.getString("gemini_api_key", "") ?: ""
+            val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
+            prefs.edit().putString("splash_style", cleanSplash).apply()
+
             scope.launch {
                 val jobId = UUID.randomUUID().toString().take(8)
                 val workDir = File(cacheDir, "work_$jobId").apply { mkdirs() }
@@ -325,12 +358,12 @@ class MainActivity : AppCompatActivity() {
                     val useGeminiTts = voiceId.startsWith("gemini:")
                     val ttsStageLabel = if (useGeminiTts) "Gemini Studio TTS" else "Google Neural TTS"
 
-                    // 1. Synthesize narration (Gemini Studio AI TTS or Google Speech Services HD WaveNet)
+                    // 1. Synthesize narration for all slides
                     progress(5, ttsStageLabel, "Synthesizing narration for $total slides...")
                     val slideAudioClips = mutableListOf<SynthesizedAudio>()
                     for ((idx, slide) in slides.withIndex()) {
                         val wavFile = File(workDir, "slide_${idx + 1}.wav")
-                        val curPct = 5 + (idx * 32 / total)
+                        val curPct = 5 + (idx * 34 / total)
                         val clip = if (useGeminiTts) {
                             GeminiClient.synthesizeSpeech(apiKey, voiceId, slide.narrationScript, wavFile) { waitMsg ->
                                 progress(curPct, ttsStageLabel, "Slide ${idx + 1}/$total: $waitMsg")
@@ -339,37 +372,23 @@ class MainActivity : AppCompatActivity() {
                             ttsEngine.synthesizeSlide(slide.narrationScript, voiceId, wavFile)
                         }
                         slideAudioClips.add(clip)
-                        val pct = 5 + ((idx + 1) * 32 / total)
+                        val pct = 5 + ((idx + 1) * 34 / total)
                         progress(pct, ttsStageLabel, "Voice ready for Slide ${idx + 1}/$total (${"%.1f".format(clip.durationSec)}s)")
                     }
 
-                    // 2. Capture 1920x1080 Bitmaps via offscreen WebView
-                    progress(38, "Slide Capture", "Capturing crisp 1920x1080 slides...")
-                    val slideBitmaps = OffscreenSlideCapturer.captureSlideBitmaps(
-                        context = this@MainActivity,
+                    // 2. Hardware MediaCodec H.264 + AAC MP4 assembly using deterministic NativeSlideRenderer
+                    val totalDur = MediaCodecVideoAssembler.assembleMp4(
                         slides = slides,
                         deckTitle = plan.deckTitle,
-                        slideTheme = slideTheme
-                    ) { done, count ->
-                        val pct = 38 + (done * 16 / count)
-                        progress(pct, "Slide Capture", "Captured 1080p frame $done/$count")
-                    }
-
-                    // 3. Hardware MediaCodec H.264 + AAC MP4 assembly (with 20fps animated Illumination-parody intro bumper)
-                    val totalDur = try {
-                        MediaCodecVideoAssembler.assembleMp4(
-                            slideBitmaps = slideBitmaps,
-                            audioClips = slideAudioClips,
-                            workDir = workDir,
-                            outputMp4 = outMp4,
-                            burnCaptions = burnCaptions,
-                            crossfadeSec = crossfadeSec,
-                            includeIntro = includeIntro
-                        ) { pct, msg ->
-                            progress(pct, "MediaCodec Mastering", msg)
-                        }
-                    } finally {
-                        slideBitmaps.forEach { it.recycle() }
+                        slideTheme = slideTheme,
+                        audioClips = slideAudioClips,
+                        workDir = workDir,
+                        outputMp4 = outMp4,
+                        burnCaptions = burnCaptions,
+                        crossfadeSec = crossfadeSec,
+                        splashStyle = cleanSplash
+                    ) { pct, msg ->
+                        progress(pct, "MediaCodec Mastering", msg)
                     }
 
                     latestMp4File = outMp4
@@ -380,6 +399,7 @@ class MainActivity : AppCompatActivity() {
                         put("ok", true)
                         put("video_url", "https://appassets.androidplatform.net/renders/${outMp4.name}")
                         put("duration_sec", totalDur)
+                        put("slide_count", total)
                         put("saved_path", galleryPath ?: outMp4.name)
                     })
                 } catch (t: Throwable) {

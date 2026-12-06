@@ -60,6 +60,9 @@ class SaveDeckRequest(BaseModel):
     slide_theme: str = "obsidian"
 
 
+SplashStyle = Literal["edison", "arctic_fox", "minimalist", "falling_bulb", "none"]
+
+
 class RenderRequest(BaseModel):
     plan: PresentationPlan
     voice: str = Field(default="en-US-AndrewNeural")
@@ -68,6 +71,7 @@ class RenderRequest(BaseModel):
     burn_captions: bool = Field(default=True)
     crossfade_seconds: float = Field(default=0.45, ge=0.0, le=1.5)
     include_intro: bool = Field(default=True)
+    splash_style: SplashStyle = Field(default="edison")
 
 
 class VoicePreviewRequest(BaseModel):

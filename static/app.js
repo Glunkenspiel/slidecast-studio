@@ -31,6 +31,7 @@
     ttsProvider: 'edge',
     slideTheme: 'obsidian',
     plan: null, // { deck_title, slides: [...] }
+    splashStyle: localStorage.getItem('slidecast_splash_style') || 'edison',
     apiKey: localStorage.getItem('slidecast_gemini_key') || '',
     model: localStorage.getItem('slidecast_gemini_model') || 'gemini-3.5-flash',
     eventSource: null,
@@ -151,6 +152,8 @@
   async function init() {
     $('setting-api-key').value = state.apiKey;
     $('setting-model').value = state.model;
+    if ($('setting-splash-select')) $('setting-splash-select').value = state.splashStyle;
+    if ($('render-splash-select')) $('render-splash-select').value = state.splashStyle;
 
     try {
       const res = await fetch('/api/health');
@@ -688,6 +691,7 @@
     $('render-log').textContent = '';
 
     try {
+      const chosenSplash = $('render-splash-select').value || 'edison';
       const res = await fetch('/api/render', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -698,7 +702,8 @@
           slide_theme: state.slideTheme,
           burn_captions: $('render-captions-toggle').checked,
           crossfade_seconds: Number($('render-crossfade').value),
-          include_intro: $('render-intro-toggle').checked,
+          include_intro: chosenSplash !== 'none',
+          splash_style: chosenSplash,
         }),
       });
       const data = await res.json();
@@ -756,6 +761,21 @@
     $(`nav-stage-${n}`).addEventListener('click', () => setStage(n));
   });
 
+  function syncSplashStyle(val) {
+    state.splashStyle = val || 'edison';
+    localStorage.setItem('slidecast_splash_style', state.splashStyle);
+    if ($('render-splash-select')) $('render-splash-select').value = state.splashStyle;
+    if ($('setting-splash-select')) $('setting-splash-select').value = state.splashStyle;
+    if ($('btn-preview-intro')) $('btn-preview-intro').disabled = state.splashStyle === 'none';
+  }
+
+  if ($('render-splash-select')) {
+    $('render-splash-select').addEventListener('change', (e) => syncSplashStyle(e.target.value));
+  }
+  if ($('setting-splash-select')) {
+    $('setting-splash-select').addEventListener('change', (e) => syncSplashStyle(e.target.value));
+  }
+
   // Settings modal
   function openSettings() {
     $('settings-modal').classList.remove('hidden');
@@ -772,6 +792,7 @@
   $('btn-save-settings').addEventListener('click', () => {
     state.apiKey = $('setting-api-key').value.trim();
     state.model = $('setting-model').value.trim() || 'gemini-3.5-flash';
+    if ($('setting-splash-select')) syncSplashStyle($('setting-splash-select').value);
     localStorage.setItem('slidecast_gemini_key', state.apiKey);
     localStorage.setItem('slidecast_gemini_model', state.model);
     renderEnvironmentStatus();
@@ -791,80 +812,218 @@
   }
 
   $('btn-preview-intro').addEventListener('click', () => {
+    const style = $('render-splash-select').value || 'edison';
+    if (style === 'none') {
+      showToast('Splash is set to None — choose a splash style above!', 'info');
+      return;
+    }
     $('video-placeholder').classList.add('hidden');
     $('video-ready').classList.remove('hidden');
     const player = $('final-video-player');
-    player.src = `/api/intro-preview.mp4?t=${Date.now()}`;
+    const url = `/api/intro-preview.mp4?style=${encodeURIComponent(style)}&t=${Date.now()}`;
+    player.src = url;
     player.load();
     player.play().catch(() => {});
-    $('btn-download-mp4').href = '/api/intro-preview.mp4';
-    $('video-meta-info').textContent = 'Conveyor Belt Intro Bumper · 1920×1080 · 3.60s + Jingle';
+    $('btn-download-mp4').href = `/api/intro-preview.mp4?style=${encodeURIComponent(style)}`;
+    $('video-meta-info').textContent = `Conveyor Belt Splash (${style}) · 1920×1080 + Stereo Jingle`;
   });
 
-  // Live Canvas Illumination-parody launch splash (floating bulb rides belt, falls off, cracks!)
-  const splash = $('cb-splash');
-  const splashCanvas = $('cb-splash-canvas');
-  if (splash && splashCanvas) {
+  // 4-Style Live Canvas Splash Player (edison | arctic_fox | minimalist | falling_bulb | none)
+  const STARS = [
+    [160,92,2.4,0.2],[285,168,1.8,1.4],[410,84,2.8,2.7],[530,210,1.6,0.8],[680,118,2.2,3.5],[825,74,3.0,1.9],
+    [960,140,1.7,4.2],[1140,88,2.6,0.5],[1290,156,2.0,2.3],[1450,96,3.1,3.9],[1610,182,1.9,1.1],[1760,112,2.5,4.8],
+    [220,310,1.5,2.1],[390,275,2.1,5.2],[1540,290,2.2,0.9],[1710,265,1.7,3.1]
+  ];
+  const SHARDS = [[-130,-160],[-85,-205],[-45,-130],[28,-175],[70,-145],[115,-190],[145,-120]];
+
+  function edisonGlow(t) {
+    if (t < 0.16) return 0.02;
+    if (t < 0.23) return 0.48;
+    if (t < 0.32) return 0.07;
+    if (t < 0.40) return 0.82;
+    if (t < 0.47) return 0.18;
+    if (t < 0.56) return 0.92;
+    if (t < 0.63) return 0.34;
+    if (t < 1.06) { const u = Math.min(1, (t - 0.63) / 0.43); return 0.42 + 0.58 * (u * u * (3 - 2 * u)); }
+    return Math.min(1, 0.97 + 0.03 * Math.sin(t * 36));
+  }
+  function edisonTravel(t) {
+    if (t <= 1.12) return 0;
+    const dt = t - 1.12, accel = 0.45, vMax = 295;
+    return dt < accel ? 0.5 * (vMax / accel) * dt * dt : 0.5 * vMax * accel + vMax * (dt - accel);
+  }
+  function drawSprocket(ctx, cx, cy, r, teeth, deg, glow) {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(deg * Math.PI / 180);
+    ctx.fillStyle = `rgb(${Math.round(58+52*glow)},${Math.round(52+36*glow)},44)`;
+    for (let i = 0; i < teeth; i++) {
+      ctx.save(); ctx.rotate(i * Math.PI * 2 / teeth);
+      ctx.beginPath(); ctx.roundRect(-7, -r - 9, 14, 14, 2); ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#22201e'; ctx.strokeStyle = `rgb(${Math.round(105+80*glow)},${Math.round(88+52*glow)},64)`; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#b08442'; ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  let splashRaf = 0;
+  function playSplashOverlay(styleToPlay) {
+    const splash = $('cb-splash');
+    const splashCanvas = $('cb-splash-canvas');
+    if (!splash || !splashCanvas) return;
+    cancelAnimationFrame(splashRaf);
+    const style = styleToPlay || state.splashStyle || 'edison';
+    if (style === 'none') {
+      splash.classList.add('hidden');
+      return;
+    }
+    const maxDur = style === 'minimalist' ? 2.65 : 3.35;
     const ctx = splashCanvas.getContext('2d');
-    const shards = [[-130,-160],[-85,-205],[-45,-130],[28,-175],[70,-145],[115,-190],[145,-120]];
     let stopped = false;
+    splash.classList.remove('hidden', 'fade-out');
     const dismiss = () => {
       if (stopped) return;
       stopped = true;
       splash.classList.add('fade-out');
       setTimeout(() => splash.classList.add('hidden'), 460);
     };
-    splash.addEventListener('click', dismiss);
+    splash.onclick = dismiss;
     const t0 = performance.now();
     function tick(now) {
       if (stopped) return;
       const t = (now - t0) / 1000;
-      if (t >= 3.25) { dismiss(); return; }
-      const impact = 2.05, cracked = t >= impact;
-      const flick = (t >= 2.18 && t <= 2.24) || (t >= 2.34 && t <= 2.39);
-      const lit = !cracked || flick;
+      if (t >= maxDur) { dismiss(); return; }
       ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
-      ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, 1920, 1080);
-      const sg = ctx.createLinearGradient(960, 0, 960, 920);
-      sg.addColorStop(0, `rgba(255,220,130,${lit ? 0.25 : 0.08})`);
-      sg.addColorStop(1, 'rgba(7,9,14,0)');
-      ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(820,-20); ctx.lineTo(1100,-20); ctx.lineTo(1620,900); ctx.lineTo(300,900); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(160,888); ctx.lineTo(1760,888); ctx.stroke();
-      ctx.font = '900 92px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = lit ? '#fff9eb' : '#dce3ee';
-      if (!cracked) { ctx.fillText('CONVEYOR BELT', 960, 315); }
-      else { ctx.fillText('CONVEYOR BEL', 922, 315); ctx.save(); ctx.translate(1312, 315); ctx.rotate(0.15); ctx.fillText('T', 0, 6); ctx.restore(); }
-      const bL = 430, bR = 1310, bT = 660, bH = 52;
-      ctx.strokeStyle = '#283244'; ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(540,bT+bH); ctx.lineTo(510,888); ctx.moveTo(1190,bT+bH); ctx.lineTo(1220,888); ctx.stroke();
-      ctx.fillStyle = '#151c27'; ctx.strokeStyle = lit ? '#eab308' : '#475569'; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.roundRect(bL, bT, bR-bL, bH, 26); ctx.fill(); ctx.stroke();
-      for (let rx = bL+46; rx <= bR-40; rx += 132) { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(rx, bT+26, 14, 0, 6.28); ctx.stroke(); }
-      let bx, by, rot;
-      if (t < 1.55) { const u = t/1.55; bx = 510 + u*822; by = 538 + Math.sin(t*8)*11; rot = Math.sin(t*5)*0.06; }
-      else if (t < 1.68) { const u = (t-1.55)/0.13; bx = 1332 + u*26; by = 538 + u*8; rot = u*0.42; }
-      else if (t < impact) { const u = (t-1.68)/(impact-1.68); bx = 1358 + u*66; by = 546 + u*u*306; rot = 0.42 + u*1.42; }
-      else { bx = 1428; by = 852; rot = 1.84; }
-      ctx.save(); ctx.translate(bx, by); ctx.rotate(rot);
-      if (lit) { const g = ctx.createRadialGradient(0,-18,8,0,-18,190); g.addColorStop(0,'rgba(255,240,180,0.68)'); g.addColorStop(1,'rgba(255,180,40,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,-18,190,0,6.28); ctx.fill(); }
-      ctx.fillStyle = lit ? '#ffd666' : 'rgba(148,163,184,0.14)'; ctx.strokeStyle = lit ? '#fbbf24' : '#64748b'; ctx.lineWidth = 4;
-      ctx.beginPath();
-      if (!cracked) { ctx.arc(0,-24,46,2.45,6.97); ctx.lineTo(18,34); ctx.lineTo(-18,34); ctx.closePath(); }
-      else { ctx.moveTo(-18,34); ctx.arc(0,-24,46,2.45,4.2); ctx.lineTo(-8,-46); ctx.lineTo(6,-64); ctx.lineTo(16,-38); ctx.lineTo(36,-48); ctx.lineTo(22,12); ctx.lineTo(18,34); ctx.closePath(); }
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#334155'; ctx.fillRect(-18,34,36,20);
-      ctx.restore();
-      if (cracked) {
-        const dt = Math.min(0.65, t - impact);
-        ctx.fillStyle = 'rgba(226,240,255,0.7)';
-        for (const [vx, vy] of shards) {
-          const sx = 1428 + vx*2*dt, sy = Math.min(883, 855 + vy*2*dt + 680*dt*dt);
-          ctx.fillRect(sx, sy, 14, 10);
+
+      if (style === 'arctic_fox') {
+        const sky = ctx.createLinearGradient(960, 0, 960, 920);
+        sky.addColorStop(0, '#050a16'); sky.addColorStop(0.58, '#0b182c'); sky.addColorStop(1, '#132844');
+        ctx.fillStyle = sky; ctx.fillRect(0, 0, 1920, 1080);
+        for (const [sx, sy, sr, ph] of STARS) {
+          const tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.4 + ph));
+          ctx.fillStyle = `rgba(232,244,255,${0.86 * tw})`;
+          ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
         }
+        const lf = Math.min(1, Math.max(0, (t - 0.30) / 0.90)), le = lf * lf * (3 - 2 * lf), lx = 1080, ly = 258;
+        if (le > 0.01) {
+          const lg = ctx.createRadialGradient(lx, ly, 10, lx, ly, 420);
+          lg.addColorStop(0, `rgba(255,204,102,${0.36 * le})`); lg.addColorStop(1, 'rgba(255,204,102,0)');
+          ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lx, ly, 420, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(16,28,48,${0.82 * le})`; ctx.strokeStyle = `rgba(232,168,56,${0.95 * le})`; ctx.lineWidth = 3.5;
+          ctx.beginPath(); ctx.roundRect(lx - 92, ly - 108, 184, 40, 20); ctx.fill(); ctx.stroke();
+          ctx.font = '900 82px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = `rgba(248,251,255,${le})`; ctx.fillText('CONVEYOR BELT', lx, ly + 4);
+        }
+        ctx.fillStyle = '#162842';
+        ctx.beginPath(); ctx.moveTo(0,845); ctx.bezierCurveTo(480,770,1120,795,1920,735); ctx.lineTo(1920,1080); ctx.lineTo(0,1080); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#bcd0eb';
+        ctx.beginPath(); ctx.moveTo(0,805); ctx.bezierCurveTo(420,748,820,818,1340,855); ctx.lineTo(1920,838); ctx.lineTo(1920,1080); ctx.lineTo(0,1080); ctx.closePath(); ctx.fill();
+
+        const lp = Math.min(1, Math.max(0, (t - 0.62) / 1.05)), look = lp * lp * (3 - 2 * lp);
+        const headRad = (4 - 37 * look) * Math.PI / 180, sway = Math.sin(t * 2.4) * 7;
+        ctx.save(); ctx.translate(585, 796);
+        ctx.fillStyle = '#eaf2fe';
+        ctx.beginPath(); ctx.moveTo(-58, -12); ctx.bezierCurveTo(-148, -26 + sway*0.4, -210, -92 + sway, -176, -146 + sway);
+        ctx.bezierCurveTo(-146, -186 + sway, -72, -162 + sway*0.6, -44, -110); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#eef5ff';
+        ctx.beginPath(); ctx.moveTo(-66, 2); ctx.bezierCurveTo(-82, -58, -56, -142, 4, -166); ctx.bezierCurveTo(42, -180, 68, -148, 66, -92); ctx.lineTo(54, 4); ctx.closePath(); ctx.fill();
+        ctx.save(); ctx.translate(28, -162); ctx.rotate(headRad);
+        ctx.fillStyle = '#f8fbff';
+        ctx.beginPath(); ctx.moveTo(-36,-6); ctx.bezierCurveTo(-44,-34,-24,-60,12,-58); ctx.bezierCurveTo(38,-56,54,-38,86,-24);
+        ctx.bezierCurveTo(94,-20,94,-10,84,-6); ctx.bezierCurveTo(62,2,44,8,22,12); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#f5faff'; ctx.beginPath(); ctx.moveTo(-26,-30); ctx.bezierCurveTo(-34,-68,-18,-96,-2,-92); ctx.bezierCurveTo(10,-72,10,-46,2,-24); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#141924'; ctx.beginPath(); ctx.ellipse(86, -17, 6.5, 5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(36, -27, 8, 5.5, -0.14, 0, Math.PI * 2); ctx.fill();
+        ctx.restore(); ctx.restore();
+      } else if (style === 'minimalist') {
+        ctx.fillStyle = '#0b0d12'; ctx.fillRect(0, 0, 1920, 1080);
+        const lu = Math.min(1, t / 0.72), le = 1 - Math.pow(1 - lu, 3), hs = 310 * le;
+        ctx.strokeStyle = 'rgba(226,232,240,0.28)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(960 - hs, 558); ctx.lineTo(960 + hs, 558); ctx.stroke();
+        if (le > 0.1) {
+          const cu = Math.min(1, Math.max(0, (t - 0.08) / 1.35)), ce = cu * cu * (3 - 2 * cu), cw = 68;
+          const cx = (960 - hs + cw/2) + ce * Math.max(0, hs * 2 - cw);
+          ctx.fillStyle = '#e8a838'; ctx.beginPath(); ctx.roundRect(cx - cw/2, 555.5, cw, 5, 3); ctx.fill();
+        }
+        const tu = Math.min(1, Math.max(0, (t - 0.22) / 0.78)), te = 1 - Math.pow(1 - tu, 3);
+        if (te > 0.01) {
+          ctx.font = '800 62px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = `rgba(243,245,248,${te})`;
+          ctx.fillText('C O N V E Y O R   B E L T', 960, 508 + (1 - te) * 14);
+        }
+      } else if (style === 'falling_bulb') {
+        const impact = 2.05, cracked = t >= impact;
+        const flick = (t >= 2.18 && t <= 2.24) || (t >= 2.34 && t <= 2.39);
+        const lit = !cracked || flick;
+        ctx.fillStyle = '#07090e'; ctx.fillRect(0, 0, 1920, 1080);
+        const sg = ctx.createLinearGradient(960, 0, 960, 920);
+        sg.addColorStop(0, `rgba(255,220,130,${lit ? 0.25 : 0.08})`); sg.addColorStop(1, 'rgba(7,9,14,0)');
+        ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(820,-20); ctx.lineTo(1100,-20); ctx.lineTo(1620,900); ctx.lineTo(300,900); ctx.closePath(); ctx.fill();
+        ctx.font = '900 92px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = lit ? '#fff9eb' : '#dce3ee';
+        if (!cracked) { ctx.fillText('CONVEYOR BELT', 960, 315); }
+        else { ctx.fillText('CONVEYOR BEL', 922, 315); ctx.save(); ctx.translate(1312, 315); ctx.rotate(0.15); ctx.fillText('T', 0, 6); ctx.restore(); }
+        const bL = 430, bR = 1310, bT = 660, bH = 52;
+        ctx.fillStyle = '#151c27'; ctx.strokeStyle = lit ? '#eab308' : '#475569'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.roundRect(bL, bT, bR-bL, bH, 26); ctx.fill(); ctx.stroke();
+        let bx, by, rot;
+        if (t < 1.55) { const u = t/1.55; bx = 510 + u*822; by = 538 + Math.sin(t*8)*11; rot = Math.sin(t*5)*0.06; }
+        else if (t < 1.68) { const u = (t-1.55)/0.13; bx = 1332 + u*26; by = 538 + u*8; rot = u*0.42; }
+        else if (t < impact) { const u = (t-1.68)/(impact-1.68); bx = 1358 + u*66; by = 546 + u*u*306; rot = 0.42 + u*1.42; }
+        else { bx = 1428; by = 852; rot = 1.84; }
+        ctx.save(); ctx.translate(bx, by); ctx.rotate(rot);
+        ctx.fillStyle = lit ? '#ffd666' : 'rgba(148,163,184,0.14)'; ctx.strokeStyle = lit ? '#fbbf24' : '#64748b'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(0,-24,46,2.45,6.97); ctx.lineTo(18,34); ctx.lineTo(-18,34); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      } else {
+        const glow = edisonGlow(t), travel = edisonTravel(t);
+        ctx.fillStyle = '#0a0908'; ctx.fillRect(0, 0, 1920, 1080);
+        const bx = 560 + travel, by = 656 + (bx - 300) * 0.038 - 68;
+        if (glow > 0.03) {
+          const rg = ctx.createRadialGradient(bx, by, 10, bx, by, 820);
+          rg.addColorStop(0, `rgba(255,168,52,${0.46 * glow})`); rg.addColorStop(1, 'rgba(10,9,8,0)');
+          ctx.fillStyle = rg; ctx.fillRect(0, 0, 1920, 1080);
+        }
+        const tv = 0.18 + 0.82 * glow;
+        ctx.font = '900 88px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = `rgba(${Math.round(180+75*glow)},${Math.round(158+78*glow)},${Math.round(126+74*glow)},${tv})`;
+        ctx.fillText('CONVEYOR BELT', 960, 255);
+        ctx.save(); ctx.translate(300, 656); ctx.rotate(0.038);
+        const span = 1320, gh = 88, lbx = bx - 300;
+        ctx.fillStyle = '#1c1b1a'; ctx.strokeStyle = `rgb(${Math.round(72+110*glow)},${Math.round(64+68*glow)},54)`; ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.roundRect(-10, 8, span + 20, gh - 8, 18); ctx.fill(); ctx.stroke();
+        const gDeg = travel * 1.15;
+        drawSprocket(ctx, 26, gh/2 + 4, 48, 12, gDeg, glow);
+        drawSprocket(ctx, span - 26, gh/2 + 4, 48, 12, gDeg, glow);
+        const roll = travel / 46;
+        ctx.save(); ctx.translate(lbx, -58);
+        ctx.fillStyle = '#a87e3c'; ctx.beginPath(); ctx.roundRect(-108, -25, 42, 50, 6); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-66, -24); ctx.bezierCurveTo(-28, -28, 4, -52, 44, -52); ctx.bezierCurveTo(82, -52, 106, -28, 107, -5);
+        ctx.lineTo(118, 0); ctx.lineTo(107, 5); ctx.bezierCurveTo(106, 28, 82, 52, 44, 52); ctx.bezierCurveTo(4, 52, -28, 28, -66, 24); ctx.closePath();
+        ctx.fillStyle = `rgba(245,180,82,${0.14 + 0.34 * glow})`; ctx.strokeStyle = `rgba(245,192,108,${0.48 + 0.44 * glow})`; ctx.lineWidth = 3; ctx.fill(); ctx.stroke();
+        for (let i = 0; i < 6; i++) {
+          const th = roll + i * Math.PI / 3, yp = Math.sin(th) * 31;
+          ctx.beginPath(); ctx.moveTo(-40, yp * 0.22); ctx.lineTo(-22, yp * 0.78); ctx.bezierCurveTo(8, yp, 40, yp, 64, yp * 0.88); ctx.lineTo(-38, yp * 0.12);
+          ctx.strokeStyle = glow > 0.03 ? `rgba(255,220,145,${0.9 * glow})` : 'rgba(85,72,60,0.7)'; ctx.lineWidth = 2.4; ctx.stroke();
+        }
+        ctx.restore(); ctx.restore();
       }
-      requestAnimationFrame(tick);
+      splashRaf = requestAnimationFrame(tick);
     }
-    requestAnimationFrame(tick);
+    splashRaf = requestAnimationFrame(tick);
   }
 
+  if ($('btn-replay-splash')) {
+    $('btn-replay-splash').addEventListener('click', () => {
+      const style = $('render-splash-select').value || 'edison';
+      if (style === 'none') {
+        showToast('Splash is set to None — pick a splash style above!', 'info');
+        return;
+      }
+      playSplashOverlay(style);
+    });
+  }
+
+  playSplashOverlay(state.splashStyle);
   init();
 })();

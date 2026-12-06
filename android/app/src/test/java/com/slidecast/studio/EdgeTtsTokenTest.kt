@@ -85,4 +85,43 @@ class EdgeTtsTokenTest {
         assertEquals(0, IntroSplashGenerator.synthesizeAhaSfxStereo44k("off").size)
         assertEquals("off", IntroSplashGenerator.normalizeAhaSfxStyle("none"))
     }
+
+    @Test
+    fun bgmSmartSlicerCondensesLongTracksAndExtendsShortTracks() {
+        val env120 = FloatArray(2400) { idx ->
+            val t = idx * 0.05
+            when {
+                t < 1.2 || t > 117.5 -> 0.0f
+                t in 52.0..73.0 -> 0.90f
+                else -> 0.25f
+            }
+        }
+        val a120 = BgmSmartSlicer.analyzeRmsEnvelope(env120, 120.0)
+        assert(a120.effectiveStartSec >= 0.9)
+        assert(a120.effectiveEndSec <= 119.0)
+        assert(a120.peakTimeSec in 52.0..74.0)
+
+        val condSlices = BgmSmartSlicer.planSlices(a120, 45.0, "smart")
+        assertEquals(listOf("opening", "peak", "outro"), condSlices.map { it.role })
+        val condEff = condSlices.sumOf { it.durationSec } - condSlices.sumOf { it.crossfadeInSec }
+        assertEquals(45.0, condEff, 0.05)
+
+        val env18 = FloatArray(360) { idx ->
+            val t = idx * 0.05
+            if (t in 0.4..17.2) 0.45f else 0.0f
+        }
+        val a18 = BgmSmartSlicer.analyzeRmsEnvelope(env18, 18.0)
+        val extSlices = BgmSmartSlicer.planSlices(a18, 50.0, "smart")
+        assert(extSlices.size >= 3)
+        assertEquals("opening", extSlices.first().role)
+        assertEquals("outro", extSlices.last().role)
+        val extEff = extSlices.sumOf { it.durationSec } - extSlices.sumOf { it.crossfadeInSec }
+        assertEquals(50.0, extEff, 0.05)
+
+        val dummyPcms = condSlices.map { s ->
+            ByteArray((s.durationSec * 44100).toInt() * 4) { 0x10 }
+        }
+        val stitched = BgmSmartSlicer.stitchSlicedStereo44k(dummyPcms, condSlices, 45.0, 44100)
+        assertEquals(45 * 44100 * 4, stitched.size)
+    }
 }

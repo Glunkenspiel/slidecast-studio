@@ -277,6 +277,12 @@
                   <span class="mono-meta" id="bgm-vol-val">16%</span>
                 </label>
                 <input type="range" id="render-bgm-volume" min="5" max="50" step="1" value="16" />
+                <label for="render-bgm-fit-select" style="margin-top:10px;">MP3 Dynamic Fit Mode</label>
+                <select id="render-bgm-fit-select">
+                  <option value="smart">Smart Slice to Fit Presentation (Opening · Peak · Outro)</option>
+                  <option value="loop">Standard Loop / Play from 0:00</option>
+                </select>
+                <span class="field-hint" id="bgm-analysis-info"></span>
               </div>
             </div>
 

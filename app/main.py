@@ -15,6 +15,13 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.bgm_slicer import (
+    BgmAnalysis,
+    analyze_bgm_file,
+    describe_bgm_plan,
+    normalize_bgm_fit_mode,
+    plan_bgm_slices,
+)
 from app.env_check import get_environment_status
 from app.gemini_service import generate_presentation_plan, regenerate_single_slide
 from app.intro_splash import (
@@ -444,6 +451,7 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
             on_status=_on_ffmpeg_status,
             slide_beat_pngs=beat_pngs,
             aha_sfx=req.aha_sfx,
+            bgm_fit_mode=req.bgm_fit_mode,
         )
 
         intro_dur = duration_for_style(effective_style) if intro_mp4 else 0.0
@@ -463,7 +471,7 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
 
 @app.post("/api/upload-bgm")
 async def api_upload_bgm(file: UploadFile = File(...)) -> dict[str, Any]:
-    """Upload an MP3 file to use as background audio (auto-fades out at end if longer than video)."""
+    """Upload and musically analyze an MP3 file for dynamic presentation-fit slicing."""
     filename = file.filename or "background.mp3"
     if not filename.lower().endswith(".mp3") and (file.content_type or "") not in ("audio/mpeg", "audio/mp3"):
         raise HTTPException(status_code=400, detail="Please upload an .mp3 audio file.")
@@ -477,14 +485,86 @@ async def api_upload_bgm(file: UploadFile = File(...)) -> dict[str, Any]:
 
     try:
         dur = probe_audio_duration(dest)
+        analysis = await analyze_bgm_file(dest)
     except Exception as exc:
         dest.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail=f"Invalid MP3 audio file: {exc}") from exc
+
+    sidecar = BGM_DIR / f"{bgm_id}.analysis.json"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "duration_sec": analysis.duration_sec,
+                "effective_start_sec": analysis.effective_start_sec,
+                "effective_end_sec": analysis.effective_end_sec,
+                "bpm": analysis.bpm,
+                "beat_sec": analysis.beat_sec,
+                "peak_time_sec": analysis.peak_time_sec,
+                "rms_envelope": analysis.rms_envelope,
+                "hop_sec": analysis.hop_sec,
+            }
+        ),
+        encoding="utf-8",
+    )
 
     return {
         "bgm_id": bgm_id,
         "filename": filename,
         "duration_sec": round(dur, 1),
+        "bpm": int(round(analysis.bpm)),
+        "effective_start_sec": analysis.effective_start_sec,
+        "effective_end_sec": analysis.effective_end_sec,
+        "peak_time_sec": analysis.peak_time_sec,
+    }
+
+
+@app.get("/api/bgm-plan")
+async def api_bgm_plan(
+    bgm_id: str = Query(...),
+    target_sec: float = Query(..., gt=0.5),
+    mode: str = Query(default="smart"),
+) -> dict[str, Any]:
+    """Preview how an uploaded MP3 will be dynamically sliced for a target music bed duration."""
+    safe_bgm = Path(bgm_id).name
+    mp3_path = BGM_DIR / f"{safe_bgm}.mp3"
+    if not mp3_path.exists():
+        raise HTTPException(status_code=404, detail="Background MP3 not found.")
+
+    sidecar = BGM_DIR / f"{safe_bgm}.analysis.json"
+    if sidecar.exists():
+        raw = json.loads(sidecar.read_text(encoding="utf-8"))
+        analysis = BgmAnalysis(
+            duration_sec=float(raw["duration_sec"]),
+            effective_start_sec=float(raw["effective_start_sec"]),
+            effective_end_sec=float(raw["effective_end_sec"]),
+            bpm=float(raw["bpm"]),
+            beat_sec=float(raw["beat_sec"]),
+            peak_time_sec=float(raw["peak_time_sec"]),
+            rms_envelope=list(raw["rms_envelope"]),
+            hop_sec=float(raw.get("hop_sec", 0.05)),
+        )
+    else:
+        analysis = await analyze_bgm_file(mp3_path)
+
+    clean_mode = normalize_bgm_fit_mode(mode)
+    slices = plan_bgm_slices(analysis, target_sec, mode=clean_mode)
+    summary = describe_bgm_plan(analysis, slices, target_sec, mode=clean_mode)
+    return {
+        "bgm_id": safe_bgm,
+        "mode": clean_mode,
+        "bpm": int(round(analysis.bpm)),
+        "duration_sec": round(analysis.duration_sec, 1),
+        "peak_time_sec": round(analysis.peak_time_sec, 1),
+        "summary": summary,
+        "slices": [
+            {
+                "start_sec": s.src_start_sec,
+                "end_sec": s.src_end_sec,
+                "crossfade_in_sec": s.crossfade_in_sec,
+                "role": s.role,
+            }
+            for s in slices
+        ],
     }
 
 

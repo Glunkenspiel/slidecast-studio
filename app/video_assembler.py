@@ -6,6 +6,13 @@ import asyncio
 from pathlib import Path
 from typing import Callable, Optional
 
+from app.bgm_slicer import (
+    analyze_bgm_file,
+    describe_bgm_plan,
+    normalize_bgm_fit_mode,
+    plan_bgm_slices,
+    render_sliced_bgm_wav,
+)
 from app.intro_splash import normalize_aha_sfx_style, synthesize_aha_sfx_wav
 from app.tts_service import SlideAudioResult, probe_audio_duration, write_combined_srt
 
@@ -47,6 +54,7 @@ async def assemble_video(
     on_status: Optional[Callable[[str], None]] = None,
     slide_beat_pngs: Optional[list[tuple[Path, Path, Path]]] = None,
     aha_sfx: str = "chime",
+    bgm_fit_mode: str = "smart",
 ) -> Path:
     """Assemble progressive beat PNGs (or static PNGs), narration with SSML breaks, Aha SFX, lead-in/end lull, captions & BGM."""
     if not slide_pngs or len(slide_pngs) != len(audio_results):
@@ -304,37 +312,65 @@ async def assemble_video(
 
     # 5. Mix optional background MP3 track:
     #    - Never plays during the intro splash (delayed by intro_dur)
-    #    - Loops seamlessly if shorter than the slides section
-    #    - Fades in gently at Slide 1 and fades out smoothly at the end
+    #    - In "smart" mode, analyzes BPM & energy arc and slices/crossfades Opening -> Peak -> Outro
+    #    - In "loop" mode, loops/trims linearly from 0:00
     if has_bgm and bgm_path is not None:
         video_dur = probe_audio_duration(current_mp4)
         intro_dur = probe_audio_duration(intro_mp4) if (has_intro and intro_mp4 is not None) else 0.0
         slides_dur = max(0.5, video_dur - intro_dur)
         vol = max(0.0, min(1.0, float(bgm_volume)))
-        fade_in = min(0.6, slides_dur * 0.1)
-        fade_out = min(2.5, max(0.5, slides_dur * 0.22))
-        fade_start = max(0.0, slides_dur - fade_out)
         delay_ms = int(round(intro_dur * 1000.0))
+        delay_part = f"adelay={delay_ms}|{delay_ms}," if delay_ms > 0 else ""
+        fit_mode = normalize_bgm_fit_mode(bgm_fit_mode)
 
-        if on_status:
-            on_status(
-                f"Mixing looped background MP3 after intro ({int(round(vol * 100))}% vol, {fade_out:.1f}s end fade-out)..."
+        sliced_wav: Optional[Path] = None
+        if fit_mode == "smart":
+            try:
+                if on_status:
+                    on_status("Analyzing incoming MP3 energy arc & BPM for dynamic slicing...")
+                analysis = await analyze_bgm_file(bgm_path)
+                slices = plan_bgm_slices(analysis, slides_dur, mode="smart")
+                summary = describe_bgm_plan(analysis, slices, slides_dur, mode="smart")
+                if on_status:
+                    on_status(f"{summary} ({int(round(vol * 100))}% vol)...")
+                sliced_wav = work_dir / "bgm_fitted.wav"
+                await render_sliced_bgm_wav(
+                    bgm_path=bgm_path,
+                    slices=slices,
+                    target_duration_sec=slides_dur,
+                    bgm_volume=vol,
+                    out_wav=sliced_wav,
+                )
+            except Exception:
+                sliced_wav = None
+
+        if sliced_wav is not None and sliced_wav.exists():
+            bgm_input_args = ["-i", str(sliced_wav.resolve())]
+            bgm_filter = (
+                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"{delay_part}apad=whole_dur={video_dur:.4f}[bgm]"
             )
-
-        delay_part = f",adelay={delay_ms}|{delay_ms}" if delay_ms > 0 else ""
-        bgm_filter = (
-            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
-            f"atrim=0:{slides_dur:.4f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d={fade_in:.4f},"
-            f"afade=t=out:st={fade_start:.4f}:d={fade_out:.4f},"
-            f"volume={vol:.4f}{delay_part},apad=whole_dur={video_dur:.4f}[bgm]"
-        )
+        else:
+            fade_in = min(0.6, slides_dur * 0.1)
+            fade_out = min(2.5, max(0.5, slides_dur * 0.22))
+            fade_start = max(0.0, slides_dur - fade_out)
+            if on_status:
+                on_status(
+                    f"Mixing looped background MP3 after intro ({int(round(vol * 100))}% vol, {fade_out:.1f}s end fade-out)..."
+                )
+            bgm_input_args = ["-stream_loop", "-1", "-i", str(bgm_path.resolve())]
+            bgm_filter = (
+                f"[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"atrim=0:{slides_dur:.4f},asetpts=PTS-STARTPTS,"
+                f"afade=t=in:st=0:d={fade_in:.4f},"
+                f"afade=t=out:st={fade_start:.4f}:d={fade_out:.4f},"
+                f"volume={vol:.4f}{',' + delay_part.rstrip(',') if delay_part else ''},apad=whole_dur={video_dur:.4f}[bgm]"
+            )
 
         await _run_ffmpeg(
             [
                 "-i", str(current_mp4.resolve()),
-                "-stream_loop", "-1",
-                "-i", str(bgm_path.resolve()),
+                *bgm_input_args,
                 "-filter_complex",
                 f"[0:a]aresample=48000,aformat=channel_layouts=stereo[main_a];"
                 f"{bgm_filter};"

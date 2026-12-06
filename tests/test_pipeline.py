@@ -125,10 +125,41 @@ async def _run_render_pipeline_check() -> None:
         intro_mp4 = await ensure_intro_splash_mp4(work / "intro")
         assert intro_mp4.exists() and intro_mp4.stat().st_size > 20_000
 
+        from app.bgm_slicer import analyze_bgm_file, analyze_bgm_pcm, plan_bgm_slices
         from app.intro_splash import synthesize_aha_sfx_wav
         aha_wav = synthesize_aha_sfx_wav(work / "test_aha.wav", "bulb_ding")
         assert aha_wav is not None and aha_wav.exists() and aha_wav.stat().st_size > 10_000
         assert synthesize_aha_sfx_wav(work / "test_aha_off.wav", "off") is None
+
+        # Create a 20s MP3 with varying energy (quiet intro -> steady verse -> loud chorus peak -> soft outro)
+        bgm_mp3 = work / "dynamic_bgm.mp3"
+        subprocess.check_call(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i",
+                "sine=frequency=220:duration=20,volume='if(lt(t,1),0.01,if(between(t,9,14),0.85,if(gt(t,18.5),0.01,0.30)))':eval=frame",
+                "-c:a", "libmp3lame", str(bgm_mp3),
+            ]
+        )
+        mp3_analysis = await analyze_bgm_file(bgm_mp3)
+        assert 9.0 <= mp3_analysis.peak_time_sec <= 14.5, f"Peak mismatch: {mp3_analysis.peak_time_sec}"
+        assert mp3_analysis.effective_start_sec >= 0.7
+        assert mp3_analysis.effective_end_sec <= 19.8
+
+        # Verify 120s -> 45s 3-chapter condense & 18s -> 50s groove extend invariants
+        env_120 = [0.22 if (20 <= i * 0.05 <= 50 or 75 <= i * 0.05 <= 117) else (0.90 if 52 <= i * 0.05 <= 73 else 0.0) for i in range(2400)]
+        a120 = analyze_bgm_pcm(env_120, 120.0)
+        s_cond = plan_bgm_slices(a120, 45.0, "smart")
+        assert len(s_cond) == 3 and [s.role for s in s_cond] == ["opening", "peak", "outro"], s_cond
+        eff_dur_c = sum(s.duration_sec for s in s_cond) - sum(s.crossfade_in_sec for s in s_cond)
+        assert abs(eff_dur_c - 45.0) < 0.05, eff_dur_c
+
+        env_18 = [0.45 if 0.5 <= i * 0.05 <= 17.0 else 0.0 for i in range(360)]
+        a18 = analyze_bgm_pcm(env_18, 18.0)
+        s_ext = plan_bgm_slices(a18, 50.0, "smart")
+        assert len(s_ext) >= 3 and s_ext[0].role == "opening" and s_ext[-1].role == "outro", s_ext
+        eff_dur_e = sum(s.duration_sec for s in s_ext) - sum(s.crossfade_in_sec for s in s_ext)
+        assert abs(eff_dur_e - 50.0) < 0.05, eff_dur_e
 
         out_mp4 = work / "final.mp4"
         await assemble_video(
@@ -139,9 +170,13 @@ async def _run_render_pipeline_check() -> None:
             burn_captions=True,
             crossfade_seconds=0.4,
             intro_mp4=intro_mp4,
+            bgm_path=bgm_mp3,
+            bgm_volume=0.18,
             slide_beat_pngs=beat_pngs,
             aha_sfx="bulb_ding",
+            bgm_fit_mode="smart",
         )
+        assert (work / "bgm_fitted.wav").exists(), "Expected smart sliced BGM WAV during assembly"
         assert out_mp4.exists() and out_mp4.stat().st_size > 20_000
         srt_text = (work / "captions.srt").read_text(encoding="utf-8")
         assert "00:00:01,100 -->" in srt_text, f"Expected 1.0s post-splash offset in SRT:\n{srt_text}"

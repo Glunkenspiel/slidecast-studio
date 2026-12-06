@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private var latestMp4DisplayName: String = "Conveyor Belt.mp4"
     private var selectedBgmFile: File? = null
     private var selectedBgmName: String? = null
+    @Volatile private var selectedBgmAnalysis: BgmSmartSlicer.BgmAnalysis? = null
 
     private val prefs by lazy { getSharedPreferences("slidecast_prefs", Context.MODE_PRIVATE) }
     private val rendersDir by lazy { File(cacheDir, "renders").apply { mkdirs() } }
@@ -126,10 +127,17 @@ class MainActivity : AppCompatActivity() {
                 } ?: throw RuntimeException("Could not read selected audio file.")
                 selectedBgmFile = dest
                 selectedBgmName = displayName
+                val analysis = runCatching { BgmSmartSlicer.analyzeAudioFile(dest) }.getOrNull()
+                selectedBgmAnalysis = analysis
                 emitJsEvent("bgm_selected", JSONObject().apply {
                     put("ok", true)
                     put("filename", displayName)
                     put("size_kb", (dest.length() / 1024L).coerceAtLeast(1L))
+                    if (analysis != null) {
+                        put("duration_sec", (analysis.durationSec * 10.0).toInt() / 10.0)
+                        put("bpm", analysis.bpm.toInt())
+                        put("peak_time_sec", (analysis.peakTimeSec * 10.0).toInt() / 10.0)
+                    }
                 })
             } catch (t: Throwable) {
                 emitJsEvent("bgm_selected", JSONObject().apply {
@@ -421,6 +429,9 @@ class MainActivity : AppCompatActivity() {
                 val ahaSfx = IntroSplashGenerator.normalizeAhaSfxStyle(
                     prefs.getString("aha_sfx", "chime")
                 )
+                val bgmFitMode = BgmSmartSlicer.normalizeFitMode(
+                    prefs.getString("bgm_fit_mode", "smart")
+                )
                 val defaultMode = if (apiKey.isNotBlank()) "api" else "json"
                 val inputMode = prefs.getString("input_mode", defaultMode) ?: defaultMode
                 val payload = JSONObject().apply {
@@ -433,6 +444,7 @@ class MainActivity : AppCompatActivity() {
                     put("splash_styles", IntroSplashGenerator.catalogJson())
                     put("splash_style", splashStyle)
                     put("aha_sfx", ahaSfx)
+                    put("bgm_fit_mode", bgmFitMode)
                     put("input_mode", if (inputMode == "json") "json" else "api")
                 }
                 emitJsEvent("init", payload)
@@ -457,6 +469,26 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveBgmFitMode(mode: String) {
+            prefs.edit().putString("bgm_fit_mode", BgmSmartSlicer.normalizeFitMode(mode)).apply()
+        }
+
+        @JavascriptInterface
+        fun previewBgmPlan(targetDurationSec: Double, mode: String): String {
+            val analysis = selectedBgmAnalysis ?: return JSONObject().put("ok", false).toString()
+            val cleanMode = BgmSmartSlicer.normalizeFitMode(mode)
+            val slices = BgmSmartSlicer.planSlices(analysis, maxOf(0.5, targetDurationSec), cleanMode)
+            val summary = BgmSmartSlicer.describePlan(analysis, slices, maxOf(0.5, targetDurationSec), cleanMode)
+            return JSONObject().apply {
+                put("ok", true)
+                put("summary", summary)
+                put("bpm", analysis.bpm.toInt())
+                put("duration_sec", (analysis.durationSec * 10.0).toInt() / 10.0)
+                put("slice_count", slices.size)
+            }.toString()
+        }
+
+        @JavascriptInterface
         fun pickBackgroundMusic() {
             runOnUiThread {
                 bgmPickerLauncher.launch(arrayOf("audio/mpeg", "audio/*"))
@@ -468,6 +500,7 @@ class MainActivity : AppCompatActivity() {
             selectedBgmFile?.delete()
             selectedBgmFile = null
             selectedBgmName = null
+            selectedBgmAnalysis = null
         }
 
         @JavascriptInterface
@@ -641,14 +674,17 @@ class MainActivity : AppCompatActivity() {
             crossfadeSec: Double,
             splashStyle: String,
             bgmVolume: Double,
-            ahaSfxStyle: String = "chime"
+            ahaSfxStyle: String = "chime",
+            bgmFitMode: String = "smart"
         ) {
             val apiKey = prefs.getString("gemini_api_key", "") ?: ""
             val cleanSplash = IntroSplashGenerator.normalizeStyle(splashStyle)
             val cleanAha = IntroSplashGenerator.normalizeAhaSfxStyle(ahaSfxStyle)
+            val cleanBgmFit = BgmSmartSlicer.normalizeFitMode(bgmFitMode)
             prefs.edit()
                 .putString("splash_style", cleanSplash)
                 .putString("aha_sfx", cleanAha)
+                .putString("bgm_fit_mode", cleanBgmFit)
                 .apply()
 
             scope.launch {
@@ -752,7 +788,8 @@ class MainActivity : AppCompatActivity() {
                         splashStyle = cleanSplash,
                         bgmFile = selectedBgmFile,
                         bgmVolume = bgmVolume.toFloat().coerceIn(0f, 1f),
-                        ahaSfxStyle = cleanAha
+                        ahaSfxStyle = cleanAha,
+                        bgmFitMode = cleanBgmFit
                     ) { pct, msg ->
                         progress(pct, "MediaCodec Mastering", msg)
                     }

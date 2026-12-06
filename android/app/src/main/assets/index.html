@@ -198,6 +198,12 @@
         <div class="field hidden" id="bgm-vol-wrap">
           <label><span>Background Music Volume</span><span class="mono" id="bgm-vol-lbl">16%</span></label>
           <input type="range" id="in-bgm-vol" min="5" max="50" step="1" value="16" style="width:100%;accent-color:var(--accent);" />
+          <label style="margin-top:10px;">MP3 Dynamic Fit Mode</label>
+          <select id="bgm-fit-sel">
+            <option value="smart">Smart Slice to Fit Presentation (Opening · Peak · Outro)</option>
+            <option value="loop">Standard Loop / Play from 0:00</option>
+          </select>
+          <div class="muted" id="bgm-fit-info" style="font-size:12px;margin-top:6px;"></div>
         </div>
 
         <div class="field">
@@ -282,7 +288,7 @@
 <script>
 (() => {
   const LAYOUTS = ['title','before-after-flip','threshold-radar','conductor-network','value-inversion','action-roadmap'];
-  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', ahaSfx: 'chime', logs: [] };
+  const state = { plan: null, sample: null, theme: 'obsidian', voice: 'default', splash: 'edison', ahaSfx: 'chime', bgmFitMode: 'smart', hasBgm: false, logs: [] };
   const $ = (id) => document.getElementById(id);
   const words = (s) => (s || '').trim() ? (s || '').trim().split(/\s+/).length : 0;
   const spokenWords = (s) => {
@@ -720,6 +726,8 @@
       state.ahaSfx = d.aha_sfx || 'chime';
       if ($('aha-sel')) $('aha-sel').value = state.ahaSfx;
       if ($('btn-preview-aha')) $('btn-preview-aha').disabled = state.ahaSfx === 'off';
+      state.bgmFitMode = d.bgm_fit_mode || 'smart';
+      if ($('bgm-fit-sel')) $('bgm-fit-sel').value = state.bgmFitMode;
       applyInputMode(d.input_mode || 'api');
       if (d.has_saved_deck) $('btn-resume').classList.remove('hidden');
     } else if (ev.type === 'voices_updated') {
@@ -749,10 +757,14 @@
       toast(d.message || 'Voice changed — restarting narration from Slide 1 for consistency.');
     } else if (ev.type === 'bgm_selected') {
       if (d.ok) {
-        $('bgm-lbl').textContent = `${d.filename} (${d.size_kb} KB)`;
+        state.hasBgm = true;
+        const durTag = d.duration_sec ? ` · ${fmtSec(d.duration_sec)}` : '';
+        const bpmTag = d.bpm ? ` · ~${d.bpm} BPM` : '';
+        $('bgm-lbl').textContent = `${d.filename}${durTag}${bpmTag}`;
         $('btn-clear-bgm').classList.remove('hidden');
         $('bgm-vol-wrap').classList.remove('hidden');
-        toast(`Background MP3 attached: ${d.filename}`);
+        updateBgmPlanPreview();
+        toast(`Analyzed MP3 (${d.filename}${durTag}${bpmTag})`);
       } else {
         toast(d.error || 'Could not load MP3.');
       }
@@ -928,6 +940,20 @@
     });
   }
 
+  function updateBgmPlanPreview() {
+    if (!state.hasBgm || !AndroidStudio.previewBgmPlan) {
+      if ($('bgm-fit-info')) $('bgm-fit-info').textContent = '';
+      return;
+    }
+    const est = state.plan ? estimatePlanTiming(state.plan, state.splash) : { musicBedSec: 60 };
+    try {
+      const res = JSON.parse(AndroidStudio.previewBgmPlan(est.musicBedSec || 60, state.bgmFitMode || 'smart'));
+      if ($('bgm-fit-info')) {
+        $('bgm-fit-info').textContent = res.ok ? res.summary : '';
+      }
+    } catch (_) {}
+  }
+
   function renderStage3() {
     const est = estimatePlanTiming(state.plan, state.splash);
     $('r-title').textContent = state.plan.deck_title;
@@ -935,6 +961,7 @@
     $('r-summary').textContent =
       `${state.plan.slides.length} slides · ${est.words}w · Total ~${fmtSec(est.totalSec)} (${splashNote}Music Bed: ~${fmtSec(est.musicBedSec)})`;
     syncSplashSelects(state.splash, false);
+    updateBgmPlanPreview();
   }
 
   // Bindings
@@ -1046,11 +1073,20 @@
   $('btn-pick-bgm').onclick = () => AndroidStudio.pickBackgroundMusic();
   $('btn-clear-bgm').onclick = () => {
     AndroidStudio.clearBackgroundMusic();
+    state.hasBgm = false;
     $('bgm-lbl').textContent = 'None';
+    if ($('bgm-fit-info')) $('bgm-fit-info').textContent = '';
     $('btn-clear-bgm').classList.add('hidden');
     $('bgm-vol-wrap').classList.add('hidden');
   };
   $('in-bgm-vol').oninput = () => { $('bgm-vol-lbl').textContent = `${$('in-bgm-vol').value}%`; };
+  if ($('bgm-fit-sel')) {
+    $('bgm-fit-sel').onchange = (e) => {
+      state.bgmFitMode = e.target.value || 'smart';
+      if (AndroidStudio.saveBgmFitMode) AndroidStudio.saveBgmFitMode(state.bgmFitMode);
+      updateBgmPlanPreview();
+    };
+  }
   $('btn-render').onclick = () => {
     state.logs = [];
     $('prog-wrap').classList.remove('hidden');
@@ -1063,7 +1099,8 @@
       Number($('in-xf').value),
       $('splash-sel').value || 'edison',
       Number($('in-bgm-vol').value) / 100,
-      ($('aha-sel') && $('aha-sel').value) || state.ahaSfx || 'chime'
+      ($('aha-sel') && $('aha-sel').value) || state.ahaSfx || 'chime',
+      ($('bgm-fit-sel') && $('bgm-fit-sel').value) || state.bgmFitMode || 'smart'
     );
   };
   $('btn-preview-intro').onclick = () => {

@@ -33,6 +33,8 @@
     plan: null, // { deck_title, slides: [...] }
     splashStyle: localStorage.getItem('slidecast_splash_style') || 'edison',
     ahaSfx: localStorage.getItem('slidecast_aha_sfx') || 'chime',
+    bgmFitMode: localStorage.getItem('slidecast_bgm_fit_mode') || 'smart',
+    bgmMusicBedSec: 60,
     bgmId: null,
     bgmVolume: 0.16,
     apiKey: localStorage.getItem('slidecast_gemini_key') || '',
@@ -159,6 +161,7 @@
     if ($('render-splash-select')) $('render-splash-select').value = state.splashStyle;
     if ($('render-aha-select')) $('render-aha-select').value = state.ahaSfx;
     if ($('btn-preview-aha')) $('btn-preview-aha').disabled = state.ahaSfx === 'off';
+    if ($('render-bgm-fit-select')) $('render-bgm-fit-select').value = state.bgmFitMode;
 
     try {
       const res = await fetch('/api/health');
@@ -685,9 +688,29 @@
       musicBedSec += lead + (w / WPM) * 60 + brk + 1.45;
     });
     const estSec = musicBedSec + introSec;
+    state.bgmMusicBedSec = Math.max(1, Math.round(musicBedSec * 10) / 10);
     $('render-deck-title').textContent = state.plan.deck_title;
     $('render-deck-summary').textContent =
       `${slides.length} slides · ${totalWords} words · Total ~${formatSeconds(estSec)} · Music Bed ~${formatSeconds(musicBedSec)}`;
+    updateWebBgmPlan();
+  }
+
+  async function updateWebBgmPlan() {
+    const infoEl = $('bgm-analysis-info');
+    if (!infoEl) return;
+    if (!state.bgmId) {
+      infoEl.textContent = '';
+      return;
+    }
+    try {
+      const mode = ($('render-bgm-fit-select') && $('render-bgm-fit-select').value) || state.bgmFitMode || 'smart';
+      const target = Math.max(1, state.bgmMusicBedSec || 60);
+      const res = await fetch(`/api/bgm-plan?bgm_id=${encodeURIComponent(state.bgmId)}&target_sec=${target}&mode=${encodeURIComponent(mode)}`);
+      const data = await res.json();
+      if (res.ok && data.summary) {
+        infoEl.textContent = data.summary;
+      }
+    } catch (_) {}
   }
 
   $('render-crossfade').addEventListener('input', (e) => {
@@ -702,11 +725,19 @@
     });
   }
 
+  if ($('render-bgm-fit-select')) {
+    $('render-bgm-fit-select').addEventListener('change', (e) => {
+      state.bgmFitMode = e.target.value || 'smart';
+      localStorage.setItem('slidecast_bgm_fit_mode', state.bgmFitMode);
+      updateWebBgmPlan();
+    });
+  }
+
   if ($('render-bgm-file')) {
     $('render-bgm-file').addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      $('bgm-status-label').textContent = 'Uploading...';
+      $('bgm-status-label').textContent = 'Analyzing MP3...';
       try {
         const fd = new FormData();
         fd.append('file', file);
@@ -714,14 +745,17 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Upload failed.');
         state.bgmId = data.bgm_id;
-        $('bgm-status-label').textContent = `${data.filename} (${formatSeconds(data.duration_sec)})`;
+        const bpmTag = data.bpm ? ` · ~${data.bpm} BPM` : '';
+        $('bgm-status-label').textContent = `${data.filename} (${formatSeconds(data.duration_sec)}${bpmTag})`;
         $('btn-clear-bgm').classList.remove('hidden');
         $('bgm-volume-wrap').classList.remove('hidden');
-        showToast(`Background MP3 ready (${formatSeconds(data.duration_sec)})!`, 'success');
+        updateWebBgmPlan();
+        showToast(`Analyzed MP3 (${formatSeconds(data.duration_sec)}${bpmTag})!`, 'success');
       } catch (err) {
         state.bgmId = null;
         $('render-bgm-file').value = '';
         $('bgm-status-label').textContent = 'None';
+        if ($('bgm-analysis-info')) $('bgm-analysis-info').textContent = '';
         showToast(err.message, 'error');
       }
     });
@@ -732,6 +766,7 @@
       state.bgmId = null;
       $('render-bgm-file').value = '';
       $('bgm-status-label').textContent = 'None';
+      if ($('bgm-analysis-info')) $('bgm-analysis-info').textContent = '';
       $('btn-clear-bgm').classList.add('hidden');
       $('bgm-volume-wrap').classList.add('hidden');
     });
@@ -773,6 +808,7 @@
           aha_sfx: ($('render-aha-select') && $('render-aha-select').value) || state.ahaSfx || 'chime',
           bgm_id: state.bgmId,
           bgm_volume: state.bgmVolume,
+          bgm_fit_mode: ($('render-bgm-fit-select') && $('render-bgm-fit-select').value) || state.bgmFitMode || 'smart',
         }),
       });
       const data = await res.json();

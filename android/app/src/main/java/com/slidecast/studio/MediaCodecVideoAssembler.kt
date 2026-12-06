@@ -110,6 +110,7 @@ object MediaCodecVideoAssembler {
         bgmFile: File? = null,
         bgmVolume: Float = 0.16f,
         ahaSfxStyle: String = "chime",
+        bgmFitMode: String = "smart",
         onProgress: (Int, String) -> Unit
     ): Double = withContext(Dispatchers.Default) {
         require(slides.isNotEmpty() && slides.size == audioClips.size) {
@@ -199,9 +200,9 @@ object MediaCodecVideoAssembler {
             rawPcmFile
         }
 
-        // 1b. Mix optional background MP3 after intro splash (loops if short, fades out smoothly at end)
+        // 1b. Mix optional background MP3 after intro splash (smart dynamic slice or loop)
         val effectivePcmFile = if (bgmFile != null && bgmFile.exists() && bgmVolume > 0.005f) {
-            onProgress(48, "Mixing background MP3 after intro (${(bgmVolume * 100).roundToInt()}% vol)...")
+            onProgress(48, "Analyzing & mixing background MP3 (${(bgmVolume * 100).roundToInt()}% vol)...")
             val mixedFile = File(workDir, "full_pcm_mixed.raw")
             mixBackgroundMp3IntoPcm(
                 narrationPcmFile = afterSfxPcmFile,
@@ -209,7 +210,9 @@ object MediaCodecVideoAssembler {
                 bgmVolume = bgmVolume.coerceIn(0f, 1f),
                 introDurationSec = introDur,
                 totalDurationSec = totalDurationSec,
-                outMixedPcmFile = mixedFile
+                outMixedPcmFile = mixedFile,
+                bgmFitMode = bgmFitMode,
+                onStatus = { msg -> onProgress(49, msg) }
             )
             afterSfxPcmFile.delete()
             mixedFile
@@ -321,7 +324,9 @@ object MediaCodecVideoAssembler {
      * Decodes an uploaded MP3/audio file natively via MediaCodec, resamples to 44.1kHz stereo,
      * and mixes it under the slides narration:
      *  - Silent during the intro splash (0 .. introDurationSec)
-     *  - Loops seamlessly if shorter than the slides section
+     *  - In "smart" mode: analyzes BPM & energy arc, dynamically slices Opening -> Peak -> Outro
+     *    (or phrase-extends + Outro if short) to fit exact presentation length
+     *  - In "loop" mode: loops/trims linearly from 0:00
      *  - Fades in gently at Slide 1 and fades out smoothly over the final 2.5 seconds
      */
     private fun mixBackgroundMp3IntoPcm(
@@ -330,11 +335,36 @@ object MediaCodecVideoAssembler {
         bgmVolume: Float,
         introDurationSec: Double,
         totalDurationSec: Double,
-        outMixedPcmFile: File
+        outMixedPcmFile: File,
+        bgmFitMode: String = "smart",
+        onStatus: (String) -> Unit = {}
     ) {
         val slidesDurationSec = maxOf(0.5, totalDurationSec - introDurationSec)
-        val decoded = EdgeTtsClient.decodeAudioFileToPcm(bgmFile, maxDecodeSec = slidesDurationSec + 0.5)
-        val bgmStereo = resampleToTargetStereo(decoded.pcmBytes, decoded.sampleRate, decoded.channels)
+        val fitMode = BgmSmartSlicer.normalizeFitMode(bgmFitMode)
+
+        val bgmStereo = if (fitMode == "smart") {
+            runCatching {
+                val analysis = BgmSmartSlicer.analyzeAudioFile(bgmFile)
+                val slices = BgmSmartSlicer.planSlices(analysis, slidesDurationSec, "smart")
+                onStatus(BgmSmartSlicer.describePlan(analysis, slices, slidesDurationSec, "smart"))
+                BgmSmartSlicer.decodeAndAssembleSlicedStereo44k(
+                    audioFile = bgmFile,
+                    slices = slices,
+                    targetDurationSec = slidesDurationSec,
+                    targetSampleRate = TARGET_SAMPLE_RATE
+                )
+            }.getOrElse { ByteArray(0) }
+        } else {
+            ByteArray(0)
+        }.let { smartPcm ->
+            if (smartPcm.isNotEmpty()) {
+                smartPcm
+            } else {
+                val decoded = EdgeTtsClient.decodeAudioFileToPcm(bgmFile, maxDecodeSec = slidesDurationSec + 0.5)
+                resampleToTargetStereo(decoded.pcmBytes, decoded.sampleRate, decoded.channels)
+            }
+        }
+
         val bgmFrames = bgmStereo.size / 4
         if (bgmFrames <= 0) {
             narrationPcmFile.copyTo(outMixedPcmFile, overwrite = true)
@@ -391,21 +421,32 @@ object MediaCodecVideoAssembler {
 
     /** Linearly resample 16-bit PCM (mono or stereo, any sample rate) to 44100 Hz Stereo. */
     private fun resampleToTargetStereo(pcm: ByteArray, srcRate: Int, srcChannels: Int): ByteArray {
+        val safeCh = if (srcChannels >= 2) 2 else 1
+        val srcFrames = pcm.size / (safeCh * 2)
+        return resampleChunkToTargetStereo(pcm, srcFrames, srcRate, safeCh, TARGET_SAMPLE_RATE)
+    }
+
+    internal fun resampleChunkToTargetStereo(
+        pcm: ByteArray,
+        srcFrames: Int,
+        srcRate: Int,
+        srcChannels: Int,
+        targetRate: Int = TARGET_SAMPLE_RATE
+    ): ByteArray {
         val safeRate = if (srcRate > 0) srcRate else 22050
         val safeCh = if (srcChannels >= 2) 2 else 1
         val srcFrameBytes = safeCh * 2
-        val srcFrames = pcm.size / srcFrameBytes
         if (srcFrames <= 0) return ByteArray(0)
 
-        if (safeRate == TARGET_SAMPLE_RATE && safeCh == TARGET_CHANNELS) {
+        if (safeRate == targetRate && safeCh == TARGET_CHANNELS) {
             return pcm.copyOf(srcFrames * srcFrameBytes)
         }
 
         val srcBuf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
-        val dstFrames = maxOf(1, ((srcFrames.toLong() * TARGET_SAMPLE_RATE) / safeRate).toInt())
+        val dstFrames = maxOf(1, ((srcFrames.toLong() * targetRate) / safeRate).toInt())
         val dst = ByteArray(dstFrames * TARGET_CHANNELS * 2)
         val dstBuf = ByteBuffer.wrap(dst).order(ByteOrder.LITTLE_ENDIAN)
-        val ratio = safeRate.toDouble() / TARGET_SAMPLE_RATE.toDouble()
+        val ratio = safeRate.toDouble() / targetRate.toDouble()
 
         for (i in 0 until dstFrames) {
             val pos = i * ratio

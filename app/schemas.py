@@ -75,6 +75,10 @@ class RenderRequest(BaseModel):
     aha_sfx: Literal["chime", "bulb_ding", "warm_ding", "off"] = Field(default="chime")
     bgm_id: Optional[str] = Field(default=None, description="Optional uploaded background MP3 ID")
     bgm_volume: float = Field(default=0.16, ge=0.0, le=1.0, description="Background music mix level (0.0 - 1.0)")
+    bgm_fit_mode: Literal["smart", "loop"] = Field(
+        default="smart",
+        description="Smart dynamic MP3 analysis & structural slicing vs linear start/loop",
+    )
 
 
 class VoicePreviewRequest(BaseModel):

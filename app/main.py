@@ -30,7 +30,7 @@ from app.schemas import (
 )
 from app.slide_renderer import render_slide_html, render_slides_to_pngs
 from app.tts_service import VOICE_CATALOG, SlideAudioResult, probe_audio_duration, synthesize_slide_audio
-from app.video_assembler import assemble_video
+from app.video_assembler import PADDING_TAIL_SEC, POST_SPLASH_PAUSE_SEC, assemble_video
 
 load_dotenv()
 
@@ -438,7 +438,8 @@ async def _run_render_job(job: RenderJob, req: RenderRequest) -> None:
         )
 
         intro_dur = duration_for_style(effective_style) if intro_mp4 else 0.0
-        total_dur = sum(r.duration_sec + 0.55 for r in audio_results) + intro_dur
+        post_splash_pause = POST_SPLASH_PAUSE_SEC if intro_mp4 else 0.0
+        total_dur = sum(r.duration_sec + PADDING_TAIL_SEC for r in audio_results) + intro_dur + post_splash_pause
         job.duration_sec = round(total_dur, 1)
         job.download_filename = _build_video_filename(req.plan.deck_title)
         job.video_url = f"/api/videos/{job.job_id}.mp4"

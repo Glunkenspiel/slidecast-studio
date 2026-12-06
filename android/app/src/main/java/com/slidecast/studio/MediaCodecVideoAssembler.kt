@@ -45,6 +45,7 @@ object MediaCodecVideoAssembler {
     private const val TARGET_CHANNELS = 2
     private const val AUDIO_BITRATE = 128_000
     private const val TAIL_PAD_SEC = 0.55
+    internal const val POST_SPLASH_PAUSE_SEC = 1.0
 
     suspend fun assembleIntroOnlyMp4(
         workDir: File,
@@ -133,16 +134,32 @@ object MediaCodecVideoAssembler {
                     cursor = introDur
                 }
             }
-            for (clip in audioClips) {
+            val preRollSec = if (includeIntro) POST_SPLASH_PAUSE_SEC else 0.0
+            val preRollSilenceBuf = if (preRollSec > 0.0) {
+                ByteArray((preRollSec * TARGET_SAMPLE_RATE).roundToInt() * TARGET_CHANNELS * 2)
+            } else {
+                ByteArray(0)
+            }
+            for ((idx, clip) in audioClips.withIndex()) {
+                val slidePreRoll = if (idx == 0) preRollSec else 0.0
                 startOffsets.add(cursor)
                 val resampled = resampleToTargetStereo(clip.pcmBytes, clip.sampleRate, clip.channels)
+                if (slidePreRoll > 0.0 && preRollSilenceBuf.isNotEmpty()) {
+                    out.write(preRollSilenceBuf)
+                }
                 out.write(resampled)
                 out.write(silenceBuf)
                 val actualDur = resampled.size.toDouble() / (TARGET_SAMPLE_RATE * TARGET_CHANNELS * 2)
-                val segDur = actualDur + TAIL_PAD_SEC
+                val segDur = slidePreRoll + actualDur + TAIL_PAD_SEC
                 segDurs.add(segDur)
                 for (cue in clip.cues) {
-                    allCues.add(CaptionCue(cursor + cue.startSec, cursor + cue.endSec, cue.text))
+                    allCues.add(
+                        CaptionCue(
+                            cursor + slidePreRoll + cue.startSec,
+                            cursor + slidePreRoll + cue.endSec,
+                            cue.text
+                        )
+                    )
                 }
                 cursor += segDur
             }
@@ -570,6 +587,7 @@ object MediaCodecVideoAssembler {
         try {
             var lastSlideIdx = -1
             var lastFadeAlpha = -1
+            var lastEntryAlpha = -1
             var lastCaption: String? = null
             var highestReportedSlide = -1
 
@@ -578,15 +596,9 @@ object MediaCodecVideoAssembler {
 
                 if (tSec < introDurationSec || slides.isEmpty()) {
                     IntroSplashGenerator.drawIntroFrame(canvas, splashStyle, tSec)
-                    if (fadeSec > 0.0 && slides.isNotEmpty() && tSec >= introDurationSec - fadeSec) {
-                        val alpha = (((tSec - (introDurationSec - fadeSec)) / fadeSec).coerceIn(0.0, 1.0) * 255.0).roundToInt()
-                        if (alpha > 0) {
-                            crossfadePaint.alpha = alpha
-                            canvas.drawBitmap(getSlideBitmap(0), 0f, 0f, crossfadePaint)
-                        }
-                    }
                     egl.uploadBitmap(compositeBmp)
                     lastSlideIdx = -1
+                    lastEntryAlpha = -1
                 } else {
                     val slideIdx = findSlideIndex(tSec, startOffsets)
                     if (slideIdx > highestReportedSlide) {
@@ -600,15 +612,27 @@ object MediaCodecVideoAssembler {
                     } else {
                         0
                     }
+                    val entryFadeDur = minOf(0.35, fadeSec)
+                    val entryAlpha = if (introDurationSec > 0.0 && entryFadeDur > 0.0 && slideIdx == 0 && tSec < introDurationSec + entryFadeDur) {
+                        (((tSec - introDurationSec) / entryFadeDur).coerceIn(0.0, 1.0) * 255.0).roundToInt()
+                    } else {
+                        255
+                    }
                     val activeCaption = cues.firstOrNull { tSec >= it.startSec && tSec <= it.endSec }?.text
 
                     val needsRedraw = (slideIdx != lastSlideIdx) ||
                         (fadeAlpha != lastFadeAlpha) ||
+                        (entryAlpha != lastEntryAlpha) ||
                         (activeCaption != lastCaption)
 
                     if (needsRedraw) {
                         canvas.drawColor(Color.BLACK)
-                        canvas.drawBitmap(getSlideBitmap(slideIdx), 0f, 0f, opaquePaint)
+                        if (entryAlpha >= 255) {
+                            canvas.drawBitmap(getSlideBitmap(slideIdx), 0f, 0f, opaquePaint)
+                        } else if (entryAlpha > 0) {
+                            crossfadePaint.alpha = entryAlpha
+                            canvas.drawBitmap(getSlideBitmap(slideIdx), 0f, 0f, crossfadePaint)
+                        }
                         if (fadeAlpha > 0 && slideIdx + 1 < slides.size) {
                             crossfadePaint.alpha = fadeAlpha
                             canvas.drawBitmap(getSlideBitmap(slideIdx + 1), 0f, 0f, crossfadePaint)
@@ -619,6 +643,7 @@ object MediaCodecVideoAssembler {
                         egl.uploadBitmap(compositeBmp)
                         lastSlideIdx = slideIdx
                         lastFadeAlpha = fadeAlpha
+                        lastEntryAlpha = entryAlpha
                         lastCaption = activeCaption
                     } else if (frame % (FPS * 2) == 0) {
                         // Refresh texture at every I-frame boundary using zero-alloc texSubImage2D

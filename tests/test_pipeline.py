@@ -133,6 +133,8 @@ async def _run_render_pipeline_check() -> None:
             intro_mp4=intro_mp4,
         )
         assert out_mp4.exists() and out_mp4.stat().st_size > 20_000
+        srt_text = (work / "captions.srt").read_text(encoding="utf-8")
+        assert "00:00:01,100 -->" in srt_text, f"Expected 1.0s post-splash offset in SRT:\n{srt_text}"
 
         probe = json.loads(
             subprocess.check_output(

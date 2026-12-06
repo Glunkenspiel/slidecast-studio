@@ -10,6 +10,7 @@ from app.tts_service import SlideAudioResult, probe_audio_duration, write_combin
 
 
 PADDING_TAIL_SEC = 0.55
+POST_SPLASH_PAUSE_SEC = 1.0
 
 
 async def _run_ffmpeg(args: list[str], cwd: Path) -> None:
@@ -52,6 +53,8 @@ async def assemble_video(
     num_slides = len(slide_pngs)
     fade = min(crossfade_seconds, PADDING_TAIL_SEC - 0.05) if num_slides > 1 else 0.0
     fade = max(0.0, fade)
+    has_intro = bool(intro_mp4 and intro_mp4.exists())
+    post_splash_pause = POST_SPLASH_PAUSE_SEC if has_intro else 0.0
 
     # 1. Build padded audio segments and calculate exact timeline offsets
     if on_status:
@@ -59,20 +62,25 @@ async def assemble_video(
 
     seg_durs: list[float] = []
     start_offsets: list[float] = []
+    caption_offsets: list[float] = []
     cursor = 0.0
 
     audio_inputs: list[str] = []
     audio_filters: list[str] = []
     for idx, res in enumerate(audio_results):
+        pre_roll = post_splash_pause if idx == 0 else 0.0
         start_offsets.append(cursor)
-        seg_dur = res.duration_sec + PADDING_TAIL_SEC
+        caption_offsets.append(cursor + pre_roll)
+        seg_dur = pre_roll + res.duration_sec + PADDING_TAIL_SEC
         seg_durs.append(seg_dur)
         cursor += seg_dur
 
         audio_inputs.extend(["-i", str(res.audio_path.resolve())])
+        delay_ms = int(round(pre_roll * 1000.0))
+        delay_filter = f"adelay={delay_ms}|{delay_ms}," if delay_ms > 0 else ""
         audio_filters.append(
             f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
-            f"apad=whole_dur={seg_dur:.4f}[a{idx}]"
+            f"{delay_filter}apad=whole_dur={seg_dur:.4f}[a{idx}]"
         )
 
     concat_inputs = "".join(f"[a{i}]" for i in range(num_slides))
@@ -98,7 +106,7 @@ async def assemble_video(
     # 2. Write synchronized deck-wide SRT captions
     srt_path = work_dir / "captions.srt"
     if burn_captions:
-        write_combined_srt(audio_results, start_offsets, srt_path)
+        write_combined_srt(audio_results, caption_offsets, srt_path)
 
     # 3. Assemble slides video with xfade transitions + optional burned-in subtitles
     if on_status:
@@ -107,14 +115,16 @@ async def assemble_video(
     video_inputs: list[str] = []
     video_filters: list[str] = []
 
+    entry_fade = min(0.35, fade) if (has_intro and fade > 0.0) else 0.0
     for idx, png in enumerate(slide_pngs):
         clip_dur = seg_durs[idx] if (idx == 0 or fade <= 0.0) else (seg_durs[idx] + fade)
         video_inputs.extend(
             ["-loop", "1", "-framerate", "30", "-t", f"{clip_dur:.4f}", "-i", str(png.resolve())]
         )
+        entry_filter = f",fade=t=in:st=0:d={entry_fade:.4f}" if (idx == 0 and entry_fade > 0.0) else ""
         video_filters.append(
             f"[{idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
-            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v{idx}]"
+            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{entry_filter}[v{idx}]"
         )
 
     if num_slides == 1:
@@ -156,7 +166,6 @@ async def assemble_video(
     video_inputs.extend(["-i", str(combined_audio.resolve())])
 
     has_bgm = bool(bgm_path and bgm_path.exists() and bgm_volume > 0.001)
-    has_intro = bool(intro_mp4 and intro_mp4.exists())
 
     slides_mp4 = work_dir / "slides_body.mp4" if (has_intro or has_bgm) else output_mp4
 

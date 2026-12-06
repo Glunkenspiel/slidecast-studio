@@ -116,8 +116,8 @@ async def assemble_video(
     if on_status:
         on_status("Encoding 1080p dynamic beat-synced slides with crossfades...")
 
-    # Each entry: (png_path, effective_duration_on_timeline, xfade_from_prev_duration)
-    visual_clips: list[tuple[Path, float, float]] = []
+    # Each entry: (png_path, effective_duration_on_timeline, xfade_from_prev_duration, slide_idx, offset_within_slide, total_slide_dur)
+    visual_clips: list[tuple[Path, float, float, int, float, float]] = []
     use_beats = bool(slide_beat_pngs and len(slide_beat_pngs) == num_slides)
     for idx in range(num_slides):
         seg_dur = seg_durs[idx]
@@ -135,32 +135,38 @@ async def assemble_video(
             d1 = max(0.50, t_tension)
             d2 = max(0.50, t_flip - d1)
             d3 = max(0.60, seg_dur - d1 - d2)
-            # Re-normalize d3 so d1 + d2 + d3 equals seg_dur closely
             if d1 + d2 + d3 > seg_dur + 0.01:
                 scale = seg_dur / (d1 + d2 + d3)
                 d1, d2, d3 = d1 * scale, d2 * scale, d3 * scale
 
             b_fade_12 = min(BEAT_FADE_SEC, max(0.0, d1 - 0.1), max(0.0, d2 - 0.1))
             b_fade_23 = min(BEAT_FADE_SEC, max(0.0, d2 - 0.1), max(0.0, d3 - 0.1))
-            visual_clips.append((p_setup, d1, outer_fade))
-            visual_clips.append((p_tension, d2, b_fade_12))
-            visual_clips.append((p_flip, d3, b_fade_23))
+            visual_clips.append((p_setup, d1, outer_fade, idx, 0.0, seg_dur))
+            visual_clips.append((p_tension, d2, b_fade_12, idx, max(0.0, d1 - b_fade_12), seg_dur))
+            visual_clips.append((p_flip, d3, b_fade_23, idx, max(0.0, d1 + d2 - b_fade_23), seg_dur))
         else:
-            visual_clips.append((slide_pngs[idx], seg_dur, outer_fade))
+            visual_clips.append((slide_pngs[idx], seg_dur, outer_fade, idx, 0.0, seg_dur))
 
     video_inputs: list[str] = []
     video_filters: list[str] = []
 
     entry_fade = min(0.35, crossfade_seconds) if (has_intro and crossfade_seconds > 0.0) else 0.0
-    for c_idx, (png_path, step_dur, xf_dur) in enumerate(visual_clips):
+    for c_idx, (png_path, step_dur, xf_dur, s_idx, s_t0, s_tot) in enumerate(visual_clips):
         clip_dur = step_dur if (c_idx == 0 or xf_dur <= 0.0) else (step_dur + xf_dur)
-        video_inputs.extend(
-            ["-loop", "1", "-framerate", "30", "-t", f"{clip_dur:.4f}", "-i", str(png_path.resolve())]
-        )
+        frames = max(2, int(round(clip_dur * 30.0)))
+        zoom_in = (s_idx % 2 == 0)
+        prog = f"(({s_t0:.4f}+on/30.0)/{max(0.5, s_tot):.4f})"
+        z_expr = f"1.0+0.042*{prog}" if zoom_in else f"1.042-0.042*{prog}"
+        pan_dir = -14 if zoom_in else 14
+        x_expr = f"iw/2-(iw/zoom/2)+{pan_dir}*({prog}-0.5)"
+        y_expr = f"ih/2-(ih/zoom/2)+6*({prog}-0.5)"
+
+        video_inputs.extend(["-i", str(png_path.resolve())])
         entry_filter = f",fade=t=in:st=0:d={entry_fade:.4f}" if (c_idx == 0 and entry_fade > 0.0) else ""
         video_filters.append(
-            f"[{c_idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
-            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{entry_filter}[v{c_idx}]"
+            f"[{c_idx}:v]scale=2112:1188:flags=lanczos,"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s=1920x1080:fps=30,"
+            f"setsar=1,format=yuv420p{entry_filter}[v{c_idx}]"
         )
 
     if len(visual_clips) == 1:

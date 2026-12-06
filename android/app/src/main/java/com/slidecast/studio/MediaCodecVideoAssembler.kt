@@ -498,7 +498,12 @@ object MediaCodecVideoAssembler {
 
     private fun quantize(v: Float): Float = (v.coerceIn(0f, 1f) * 25f).roundToInt() / 25f
 
-    private fun computeSlideBeatState(tInSlide: Double, tl: SlideTimeline?): SlideBeatState {
+    private fun computeSlideBeatState(
+        tSec: Double,
+        tInSlide: Double,
+        tl: SlideTimeline?,
+        slideIdx: Int
+    ): SlideBeatState {
         if (tl == null) return SlideBeatState.FULL
 
         val leadEnd = tl.preRollSec
@@ -524,6 +529,7 @@ object MediaCodecVideoAssembler {
         val rawSettle = ((tInSlide - lullStart) / 0.50).toFloat().coerceIn(0f, 1f)
 
         val oldDim = 1f - 0.46f * SlideBeatState.easeOutCubic(rawFlip)
+        val slideProg = (tInSlide / maxOf(0.5, tl.segDurSec)).toFloat().coerceIn(0f, 1f)
 
         return SlideBeatState(
             setupAlpha = 1f,
@@ -533,7 +539,11 @@ object MediaCodecVideoAssembler {
             detail2Alpha = quantize(d2),
             detail3Alpha = quantize(d3),
             oldDimFactor = quantize(oldDim),
-            settleGlow = quantize(rawSettle)
+            settleGlow = quantize(rawSettle),
+            slideProgress = slideProg,
+            ambientTimeSec = tSec.toFloat(),
+            kenBurnsZoomIn = (slideIdx % 2 == 0),
+            isAnimatedFrame = true
         )
     }
 
@@ -576,19 +586,22 @@ object MediaCodecVideoAssembler {
         val crossfadePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
         // Incoming slide initial Lead-In beat cache (max 2 bitmaps so crossfades are zero-jank)
-        val leadInBeat = SlideBeatState(
-            setupAlpha = 1f,
-            tensionFocus = 0f,
-            flipProgress = 0f,
-            detail1Alpha = 0f,
-            detail2Alpha = 0f,
-            detail3Alpha = 0f,
-            oldDimFactor = 1f,
-            settleGlow = 0f
-        )
         val incomingCache = LinkedHashMap<Int, Bitmap>(4, 0.75f, true)
         fun getIncomingLeadBitmap(idx: Int): Bitmap {
             incomingCache[idx]?.let { return it }
+            val leadInBeat = SlideBeatState(
+                setupAlpha = 1f,
+                tensionFocus = 0f,
+                flipProgress = 0f,
+                detail1Alpha = 0f,
+                detail2Alpha = 0f,
+                detail3Alpha = 0f,
+                oldDimFactor = 1f,
+                settleGlow = 0f,
+                slideProgress = 0f,
+                kenBurnsZoomIn = (idx % 2 == 0),
+                isAnimatedFrame = true
+            )
             val rendered = NativeSlideRenderer.renderSlideBitmap(
                 slide = slides[idx],
                 slideIndexOneBased = idx + 1,
@@ -687,7 +700,7 @@ object MediaCodecVideoAssembler {
                     } else {
                         255
                     }
-                    val beatState = computeSlideBeatState(tSec - segStart, slideTimelines.getOrNull(slideIdx))
+                    val beatState = computeSlideBeatState(tSec, tSec - segStart, slideTimelines.getOrNull(slideIdx), slideIdx)
                     val activeCaption = cues.firstOrNull { tSec >= it.startSec && tSec <= it.endSec }?.text
 
                     val needsRedraw = (slideIdx != lastSlideIdx) ||

@@ -14,11 +14,14 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Animated narrative state synchronized to presenter speech, anticipation <break> pauses,
- * and end-of-slide reflective lulls so visuals lead and reinforce without overwhelming the listener.
+ * Ken Burns documentary camera drift, ambient visual candy, and end-of-slide reflective lulls.
  */
 data class SlideBeatState(
     val setupAlpha: Float = 1f,
@@ -28,7 +31,11 @@ data class SlideBeatState(
     val detail2Alpha: Float = 1f,
     val detail3Alpha: Float = 1f,
     val oldDimFactor: Float = 0.54f,
-    val settleGlow: Float = 0f
+    val settleGlow: Float = 0f,
+    val slideProgress: Float = 0f,
+    val ambientTimeSec: Float = 0f,
+    val kenBurnsZoomIn: Boolean = true,
+    val isAnimatedFrame: Boolean = false
 ) {
     companion object {
         val FULL = SlideBeatState()
@@ -43,7 +50,7 @@ data class SlideBeatState(
 
 /**
  * Deterministic 100% native Android Canvas 1920x1080 renderer for all 6 EpiphanySlide layouts.
- * Designed for low cognitive load (scannable copy, high-contrast focal hierarchy, progressive beats).
+ * Combines low-cognitive-load progressive sheets with crisp 1080p Ken Burns motion & studio depth.
  */
 object NativeSlideRenderer {
 
@@ -149,22 +156,29 @@ object NativeSlideRenderer {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-        // 1. Base background + soft ambient glow (brightens gently during end-lull reflection)
+        // 1. Base background + slowly breathing studio radial aura
         canvas.drawColor(p.bg)
 
+        val tAmb = beatState.ambientTimeSec
+        val driftX = sin(tAmb * 0.42f) * 52f
+        val driftY = cos(tAmb * 0.31f) * 34f
         val ambientBoost = 1f + 0.35f * beatState.settleGlow
         fill.shader = RadialGradient(
-            1690f, 86f, 840f,
+            1690f + driftX, 86f + driftY, 860f,
             withAlpha(p.accentSoft, ambientBoost), Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
 
         fill.shader = RadialGradient(
-            230f, 994f, 680f,
+            230f - driftX * 0.7f, 994f - driftY * 0.7f, 700f,
             p.accentAltSoft, Color.TRANSPARENT, Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), fill)
         fill.shader = null
+
+        if (beatState.isAnimatedFrame) {
+            drawAmbientMotes(canvas, p, fill, tAmb)
+        }
 
         val labels = slide.screenVisualElements
             .map { conciseCopy(it, 6) }
@@ -172,12 +186,21 @@ object NativeSlideRenderer {
             .take(3)
             .ifEmpty { listOf("Old Habit", "Hidden Friction", "New Leverage") }
 
-        // 2. Header (for non-title slides)
+        // 2 & 3. Subtle crisp vector Ken Burns cinema lens (alternating push-in / pull-out per slide)
+        canvas.save()
+        if (beatState.isAnimatedFrame) {
+            val u = 0.5f - 0.5f * cos(PI.toFloat() * beatState.slideProgress.coerceIn(0f, 1f))
+            val kbScale = if (beatState.kenBurnsZoomIn) (1.0f + 0.042f * u) else (1.042f - 0.042f * u)
+            val panX = (if (beatState.kenBurnsZoomIn) -14f else 14f) * (u - 0.5f)
+            val panY = 6f * (u - 0.5f)
+            canvas.translate(panX, panY)
+            canvas.scale(kbScale, kbScale, WIDTH * 0.5f, HEIGHT * 0.48f)
+        }
+
         if (slide.layoutType != "title") {
             drawHeader(canvas, slide, p, fill, beatState)
         }
 
-        // 3. Dynamic beat-synced layout body
         when (slide.layoutType) {
             "title" -> drawTitleLayout(canvas, slide, labels, p, fill, stroke, beatState)
             "before-after-flip" -> drawBeforeAfterFlip(canvas, slide, labels, p, fill, stroke, beatState)
@@ -186,9 +209,26 @@ object NativeSlideRenderer {
             "value-inversion" -> drawValueInversion(canvas, slide, labels, p, fill, stroke, beatState)
             else -> drawActionRoadmap(canvas, slide, labels, p, fill, stroke, beatState)
         }
+        canvas.restore()
 
-        // 4. Footer with deck title + progress indicator
+        // 4. Crisp HUD Footer stays locked in frame while canvas lens drifts gently underneath
         drawFooter(canvas, slide.slideNumber, totalSlides, deckTitle, p, fill)
+    }
+
+    private fun drawAmbientMotes(canvas: Canvas, p: Palette, fill: Paint, tAmb: Float) {
+        val seeds = floatArrayOf(0.08f, 0.17f, 0.26f, 0.34f, 0.45f, 0.53f, 0.62f, 0.71f, 0.80f, 0.89f)
+        for ((i, s) in seeds.withIndex()) {
+            val speed = 0.022f + (i % 4) * 0.006f
+            val yNorm = ((1.0f - (s * 0.8f + tAmb * speed)) % 1.0f + 1.0f) % 1.0f
+            val xNorm = (s + 0.04f * sin(tAmb * 0.35f + i * 1.3f))
+            val cx = xNorm * WIDTH
+            val cy = yNorm * HEIGHT
+            val r = 2.5f + (i % 3) * 1.4f
+            val pulse = 0.45f + 0.55f * sin(tAmb * 1.4f + i * 0.9f)
+            val baseCol = if (i % 2 == 0) p.accent else p.text
+            fill.color = withAlpha(baseCol, 0.08f + 0.09f * pulse)
+            canvas.drawCircle(cx, cy, r, fill)
+        }
     }
 
     private fun withAlpha(color: Int, factor: Float): Int {
@@ -524,6 +564,14 @@ object NativeSlideRenderer {
             canvas.drawCircle(cx, cy, 64f * (0.7f + 0.3f * fEase), stroke)
         }
 
+        // Documentary radar sweep wedge (visual candy while active)
+        if (beat.isAnimatedFrame && tEase > 0.05f) {
+            val sweepAngle = (beat.ambientTimeSec * 28f) % 360f
+            val radarBounds = RectF(cx - 182f, cy - 182f, cx + 182f, cy + 182f)
+            fill.color = withAlpha(if (fEase > 0.3f) p.accent else p.tension, 0.09f)
+            canvas.drawArc(radarBounds, sweepAngle, 42f, true, fill)
+        }
+
         // Progressive plotted markers
         fill.color = withAlpha(p.muted, beat.setupAlpha)
         canvas.drawCircle(cx + 142f, cy - 78f, 10f, fill)
@@ -644,6 +692,18 @@ object NativeSlideRenderer {
             if (sa > 0.05f) {
                 fill.color = withAlpha(p.accent, sa)
                 canvas.drawCircle(spokeInX, sy, 6f, fill)
+                if (beat.isAnimatedFrame && sa > 0.4f) {
+                    val u = ((beat.ambientTimeSec * 0.55f + i * 0.33f) % 1.0f + 1.0f) % 1.0f
+                    val inv = 1f - u
+                    val cx1 = hubOutX + 95f
+                    val cx2 = spokeInX - 95f
+                    val px = inv*inv*inv*hubOutX + 3f*inv*inv*u*cx1 + 3f*inv*u*u*cx2 + u*u*u*spokeInX
+                    val py = inv*inv*inv*hubOutY + 3f*inv*inv*u*hubOutY + 3f*inv*u*u*sy + u*u*u*sy
+                    fill.color = withAlpha(p.accentSoft, sa * 1.8f)
+                    canvas.drawCircle(px, py, 12f, fill)
+                    fill.color = withAlpha(p.text, sa * 0.9f)
+                    canvas.drawCircle(px, py, 5f, fill)
+                }
             }
         }
         fill.color = withAlpha(p.accent, beat.setupAlpha)
@@ -736,8 +796,15 @@ object NativeSlideRenderer {
             val track2 = RectF(146f, 640f, 1774f, 660f)
             fill.color = withAlpha(p.bg, fEase)
             canvas.drawRoundRect(track2, 10f, 10f, fill)
+            val barEnd = 146f + track2.width() * (0.92f * fEase)
             fill.color = withAlpha(p.accent, fEase)
-            canvas.drawRoundRect(RectF(146f, 640f, 146f + track2.width() * (0.92f * fEase), 660f), 10f, 10f, fill)
+            canvas.drawRoundRect(RectF(146f, 640f, barEnd, 660f), 10f, 10f, fill)
+            if (beat.isAnimatedFrame && fEase > 0.6f) {
+                val glintPhase = (beat.ambientTimeSec * 0.45f) % 1.0f
+                val gx = 146f + (barEnd - 146f) * glintPhase
+                fill.color = withAlpha(Color.WHITE, 0.28f * fEase)
+                canvas.drawRoundRect(RectF(maxOf(146f, gx - 45f), 640f, minOf(barEnd, gx + 45f), 660f), 10f, 10f, fill)
+            }
         }
 
         // Bottom 3 Pillars stagger cleanly
